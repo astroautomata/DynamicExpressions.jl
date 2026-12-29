@@ -32,6 +32,10 @@ index_content = let r = read(readme, String)
     r = replace(r, r"</div>" => "")
 
     top_part = """
+    ```@meta
+    EditURL = "../../README.md"
+    ```
+
     # Introduction
 
     """
