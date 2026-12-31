@@ -654,3 +654,48 @@ end
             ([11.0, 22.0], true)
     end
 end
+
+@testitem "Fused turbo kernels skip the outer operator on invalid values" begin
+    using DynamicExpressions
+    using LoopVectorization: LoopVectorization
+
+    # `@turbo` cannot vectorize the branch on `isfinite`, so it runs a scalar loop.
+    finite_only(x) = isfinite(x) ? x + one(x) : throw(DomainError(x))
+    operators = OperatorEnum(;
+        unary_operators=(cos, finite_only, inv), binary_operators=(/,)
+    )
+
+    @testset "$T, $layout, unary operator $i" for T in (Float32, Float64),
+        layout in (:matrix, :noncontiguous_view),
+        i in (1, 2)
+
+        n = 40
+        x1 = Node(T; feature=1)
+        x2 = Node(T; feature=2)
+        inners = (
+            Node(1, x1, Node(T; val=0)),  # x1 / 0
+            Node(1, Node(T; val=1), x2),  # 1 / x2
+            Node(1, x1, x2),              # x1 / x2
+            Node(3, x2),                  # inv(x2)
+        )
+        full = ones(T, 2, n)
+        X = layout === :matrix ? full : view(full, :, collect(n:-1:1))
+        for inner in inners
+            tree = Node(i, inner)
+            X[2, :] .= 1
+            X[2, 7] = 0
+            @test !eval_tree_array(
+                tree, X, operators; eval_context=EvalContext(; turbo=true)
+            )[2]
+
+            X[2, :] .= 2
+            inner === inners[1] && continue
+            expected, ok = eval_tree_array(tree, X, operators)
+            out, turbo_ok = eval_tree_array(
+                tree, X, operators; eval_context=EvalContext(; turbo=true)
+            )
+            @test ok && turbo_ok
+            @test out ≈ expected
+        end
+    end
+end
