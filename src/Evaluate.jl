@@ -180,6 +180,11 @@ function Base.copy(eval_context::EvalContext)
     )
 end
 
+# A buffer holds arrays of one element type, and cannot serve an evaluation in another.
+_buffer_of(::Type{T}, buffer::ArrayBuffer{<:AbstractMatrix{T}}) where {T} = buffer
+_buffer_of(::Type{T}, buffer::ArrayBuffer{<:Vector{<:AbstractArray{T}}}) where {T} = buffer
+_buffer_of(::Type, _) = nothing
+
 @unstable function _process_deprecated_kws(eval_context, deprecated_kws)
     eval_options = get(deprecated_kws, :eval_options, nothing)
     turbo = get(deprecated_kws, :turbo, nothing)
@@ -290,12 +295,17 @@ function eval_tree_array(
     tree::AbstractExpressionNode{T1},
     cX::AbstractMatrix{T2},
     operators::OperatorEnum;
-    kws...,
+    eval_context::Union{EvalContext,Nothing}=nothing,
+    _deprecated_kws...,
 ) where {T1,T2}
     T = promote_type(T1, T2)
     tree = convert(with_type_parameters(typeof(tree), T), tree)
     cX = Base.Fix1(convert, T).(cX)
-    return eval_tree_array(tree, cX, operators; kws...)
+    c = _process_deprecated_kws(eval_context, _deprecated_kws)
+    _eval_context = EvalContext(
+        c.turbo, c.bumper, c.early_exit, _buffer_of(T, c.buffer), c.use_fused
+    )
+    return eval_tree_array(tree, cX, operators; eval_context=_eval_context)
 end
 
 # These are marked unstable due to issues discussed on
