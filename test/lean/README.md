@@ -2,7 +2,7 @@
 
 This Lean 4 project models the Julia code at commit `65884b65794d014f140aa546736c0aa759dd674e`. In [the property registry](registry.tsv), **proven** means Lean checked a proof about the model under the stated assumptions. **Refuted** means Lean checked a counterexample to the property, with a Julia reproducer for the corresponding behaviour.
 
-The Lean model is maintained separately from the Julia implementation. A Julia source change does not rebuild or recheck the model. Update the matching Lean definitions and proofs when changing modelled behaviour.
+If a pull request changes any `.jl` file under `src/` or `ext/`, CI requires a `.lean` change under `test/lean/DynExpr/` in the same diff. Update the corresponding definitions and proofs. The check only compares file paths, so reviewers still need to verify that the model matches the implementation.
 
 ## Build and audit
 
