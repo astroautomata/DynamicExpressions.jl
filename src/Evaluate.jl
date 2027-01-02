@@ -138,6 +138,11 @@ This holds evaluation policy and call-scoped mutable state.
     evaluation. Fused kernels check only their outputs under `early_exit`, so a `NaN`
     or `Inf` in `X` that an operator maps to a finite value (e.g., `1 / x1` at
     `x1 = Inf`) still completes with `true`; use `Val{false}` if that matters.
+
+# Constructors
+
+- `EvalContext(; fields...)`: Start from the defaults above.
+- `EvalContext(context::EvalContext; fields...)`: Start from `context`, and share its buffer.
 """
 struct EvalContext{T,B,E,BUF<:Union{ArrayBuffer,Nothing},U}
     turbo::Val{T}
@@ -160,6 +165,8 @@ end
 
     return EvalContext(v_turbo, Val(false), v_early_exit, buffer, v_use_fused)
 end
+@unstable @inline EvalContext(c::EvalContext; kws...) =
+    EvalContext(; c.turbo, c.bumper, c.early_exit, c.buffer, c.use_fused, kws...)
 
 Base.@deprecate_binding EvalOptions EvalContext
 
@@ -170,15 +177,7 @@ Base.@deprecate_binding EvalOptions EvalContext
 
 _copy(x) = copy(x)
 _copy(::Nothing) = nothing
-function Base.copy(eval_context::EvalContext)
-    return EvalContext(;
-        turbo=eval_context.turbo,
-        bumper=eval_context.bumper,
-        early_exit=eval_context.early_exit,
-        buffer=_copy(eval_context.buffer),
-        use_fused=eval_context.use_fused,
-    )
-end
+Base.copy(c::EvalContext) = EvalContext(c; buffer=_copy(c.buffer))
 
 # A buffer holds arrays of one element type, and cannot serve an evaluation in another.
 _buffer_of(::Type{T}, buffer::ArrayBuffer{<:AbstractMatrix{T}}) where {T} = buffer
@@ -302,9 +301,7 @@ function eval_tree_array(
     tree = convert(with_type_parameters(typeof(tree), T), tree)
     cX = Base.Fix1(convert, T).(cX)
     c = _process_deprecated_kws(eval_context, _deprecated_kws)
-    _eval_context = EvalContext(
-        c.turbo, c.bumper, c.early_exit, _buffer_of(T, c.buffer), c.use_fused
-    )
+    _eval_context = EvalContext(c; buffer=_buffer_of(T, c.buffer))
     return eval_tree_array(tree, cX, operators; eval_context=_eval_context)
 end
 

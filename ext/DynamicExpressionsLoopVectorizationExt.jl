@@ -24,8 +24,6 @@ _is_loopvectorization_loaded(::Int) = true
 # `cos`, which throw. The kernels without turbo check for that.
 @inline can_vectorize(cX, op::F, op_l::F2, ::Val{nargs_l}) where {F,F2,nargs_l} =
     check_args(cX) && can_turbo(op, Val(1)) && can_turbo(op_l, Val(nargs_l))
-@inline without_turbo(c::EvalContext) =
-    EvalContext(Val(false), c.bumper, c.early_exit, c.buffer, c.use_fused)
 
 # `@turbo` reads features without bounds checks, so check each feature row once here.
 @inline checked_feature(X, leaf) = (checkbounds(X, leaf.feature, :); leaf.feature)
@@ -51,7 +49,9 @@ function deg1_l2_ll0_lr0_eval(
     eval_context::EvalContext{true},
 ) where {T<:Number,F,F2}
     if !can_vectorize(cX, op, op_l, Val(2))
-        return deg1_l2_ll0_lr0_eval(tree, cX, op, op_l, without_turbo(eval_context))
+        return deg1_l2_ll0_lr0_eval(
+            tree, cX, op, op_l, EvalContext(eval_context; turbo=Val(false))
+        )
     end
     if get_child(get_child(tree, 1), 1).constant &&
         get_child(get_child(tree, 1), 2).constant
@@ -107,7 +107,9 @@ function deg1_l1_ll0_eval(
     eval_context::EvalContext{true},
 ) where {T<:Number,F,F2}
     if !can_vectorize(cX, op, op_l, Val(1))
-        return deg1_l1_ll0_eval(tree, cX, op, op_l, without_turbo(eval_context))
+        return deg1_l1_ll0_eval(
+            tree, cX, op, op_l, EvalContext(eval_context; turbo=Val(false))
+        )
     end
     if get_child(get_child(tree, 1), 1).constant
         val_ll = get_child(get_child(tree, 1), 1).val
