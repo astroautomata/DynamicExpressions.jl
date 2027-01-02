@@ -168,17 +168,14 @@ Base.@deprecate_binding EvalOptions EvalContext
 
 @inline use_fused(eval_context::EvalContext) = eval_context.use_fused isa Val{true}
 
+@inline with_turbo(c::EvalContext, turbo::Val) =
+    EvalContext(turbo, c.bumper, c.early_exit, c.buffer, c.use_fused)
+@inline with_buffer(c::EvalContext, buffer) =
+    EvalContext(c.turbo, c.bumper, c.early_exit, buffer, c.use_fused)
+
 _copy(x) = copy(x)
 _copy(::Nothing) = nothing
-function Base.copy(eval_context::EvalContext)
-    return EvalContext(;
-        turbo=eval_context.turbo,
-        bumper=eval_context.bumper,
-        early_exit=eval_context.early_exit,
-        buffer=_copy(eval_context.buffer),
-        use_fused=eval_context.use_fused,
-    )
-end
+Base.copy(c::EvalContext) = with_buffer(c, _copy(c.buffer))
 
 # A buffer holds arrays of one element type, and cannot serve an evaluation in another.
 _buffer_of(::Type{T}, buffer::ArrayBuffer{<:AbstractMatrix{T}}) where {T} = buffer
@@ -301,11 +298,11 @@ function eval_tree_array(
     T = promote_type(T1, T2)
     tree = convert(with_type_parameters(typeof(tree), T), tree)
     cX = Base.Fix1(convert, T).(cX)
-    c = _process_deprecated_kws(eval_context, _deprecated_kws)
-    _eval_context = EvalContext(
-        c.turbo, c.bumper, c.early_exit, _buffer_of(T, c.buffer), c.use_fused
+    _eval_context = _process_deprecated_kws(eval_context, _deprecated_kws)
+    buffer = _buffer_of(T, _eval_context.buffer)
+    return eval_tree_array(
+        tree, cX, operators; eval_context=with_buffer(_eval_context, buffer)
     )
-    return eval_tree_array(tree, cX, operators; eval_context=_eval_context)
 end
 
 # These are marked unstable due to issues discussed on
