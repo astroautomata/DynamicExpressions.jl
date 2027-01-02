@@ -37,33 +37,33 @@ tree = x1 + Node(; val=0.0) - sin(x2 - Node(; val=0.5))
 set_scalar_constants!(tree, [1.0, 2.0], [Ref(tree.l.r), Ref(tree.r.l.r)])
 @test repr(tree) == "(x1 + 1.0) - sin(x2 - 2.0)"
 
-# Non-mutating set constants (and ForwardDiff friendliness):
-let
-    x1 = Node("x1")
-    tree = x1 * Node(; val=0.0) + Node(; val=0.0)
-    @test get_scalar_constants(tree)[1] == [0.0, 0.0]
+@testset "Non-mutating scalar constants" begin
     X = reshape([1.0, 2.0, 3.0], 1, :)
-    operators = OperatorEnum(2 => (+, *), 1 => (sin,))
-
-    f(c) = begin
-        t2 = set_scalar_constants(tree, c)
-        return sum(eval_tree_array(t2, X, operators)[1])
+    ops = OperatorEnum(2 => (+, *); define_helper_functions=false)
+    for N in (Node, GraphNode)
+        x = N(Float64; feature=1)
+        a, b = N(; val=1.0), N(; val=2.0)
+        ax = N(; op=2, l=a, r=x)
+        tree =
+            N === GraphNode ? N(; op=1, l=N(; op=1, l=ax, r=a), r=b) : N(; op=1, l=ax, r=b)
+        for ex in (tree, Expression(tree; operators=ops))
+            updated = get_tree(set_scalar_constants(ex, [3.0, 4.0]))
+            @test first(get_scalar_constants(updated)) == [3.0, 4.0]
+            if N === GraphNode
+                @test updated.l.l.l === updated.l.r
+            end
+            function loss(c)
+                updated = get_tree(set_scalar_constants(ex, c))
+                if N === GraphNode
+                    @test updated.l.l.l === updated.l.r
+                end
+                return sum(first(eval_tree_array(updated, X, ops)))
+            end
+            @test ForwardDiff.gradient(loss, [3.0, 4.0]) ==
+                (N === GraphNode ? [9.0, 3.0] : [6.0, 3.0])
+            @test first(get_scalar_constants(ex)) == [1.0, 2.0]
+        end
     end
-
-    g = ForwardDiff.gradient(f, [2.0, 3.0])
-    @test g ≈ [6.0, 3.0]
-
-    # Original tree unchanged.
-    @test get_scalar_constants(tree)[1] == [0.0, 0.0]
-
-    # Expression wrapper also works (including promotion):
-    ex = Expression(tree; operators=operators, variable_names=["x1"])
-    f_ex(c) = begin
-        ex2 = set_scalar_constants(ex, c)
-        return sum(eval_tree_array(get_tree(ex2), X, operators)[1])
-    end
-    g_ex = ForwardDiff.gradient(f_ex, [2.0, 3.0])
-    @test g_ex ≈ [6.0, 3.0]
 end
 
 # Ensure that fill_similar is type stable

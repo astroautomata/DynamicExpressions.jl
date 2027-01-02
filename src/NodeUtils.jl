@@ -145,27 +145,9 @@ function set_scalar_constants!(tree::AbstractExpressionNode{T}, constants, refs)
     return tree
 end
 
-"""
-    set_scalar_constants(tree::AbstractExpressionNode{T}, constants) where {T}
-
-Return a *new* tree with scalar constants set (non-mutating).
-
-This is equivalent to `copy(tree)` followed by [`set_scalar_constants!`](@ref),
-but will also promote the tree's number type to accommodate `eltype(constants)`.
-This makes it possible to forward-mode differentiate through constant-setting
-(e.g. with `ForwardDiff.Dual` constants).
-"""
-function set_scalar_constants(tree::AbstractExpressionNode{T}, constants) where {T}
-    Tc = eltype(constants)
-    Tout = promote_type(T, Tc)
-    newtree = if Tout === T
-        copy(tree)
-    else
-        convert(with_type_parameters(typeof(tree), Tout), tree)
-    end
-    _, refs = get_scalar_constants(newtree)
-    set_scalar_constants!(newtree, constants, refs)
-    return newtree
+function _copy_for_scalar_constants(tree::AbstractExpressionNode{T}, ::Type{S}) where {T,S}
+    U = T <: Number ? promote_type(T, S) : T
+    return U === T ? copy(tree) : convert(with_type_parameters(typeof(tree), U), tree)
 end
 
 ## Assign index to nodes of a tree

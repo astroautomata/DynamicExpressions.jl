@@ -31,7 +31,8 @@ import ..NodeUtilsModule:
     has_operators,
     has_constants,
     get_scalar_constants,
-    set_scalar_constants!
+    set_scalar_constants!,
+    _copy_for_scalar_constants
 import ..StringsModule: string_tree
 import ..EvaluateModule: eval_tree_array
 import ..EvaluateDerivativeModule: eval_grad_tree_array
@@ -44,7 +45,8 @@ import ..ExpressionModule:
     get_operators,
     get_variable_names,
     max_feature,
-    default_node_type
+    default_node_type,
+    _copy
 import ..ParseModule: parse_leaf
 import ..ValueInterfaceModule:
     count_scalar_constants, pack_scalar_constants!, unpack_scalar_constants
@@ -283,6 +285,16 @@ function set_scalar_constants!(ex::ParametricExpression{T}, x, refs) where {T}
     )
     return ex
 end
+
+function _copy_for_scalar_constants(ex::ParametricExpression, T::Type)
+    tree = _copy_for_scalar_constants(get_tree(ex), T)
+    metadata = unpack_metadata(get_metadata(ex))
+    params = metadata.parameters
+    U = eltype(tree)
+    parameters = U === eltype(params) ? _copy(params) : convert(AbstractArray{U}, params)
+    return ParametricExpression(tree, Metadata((; metadata..., parameters)))
+end
+
 function extract_gradient(
     gradient::@NamedTuple{
         tree::NT,

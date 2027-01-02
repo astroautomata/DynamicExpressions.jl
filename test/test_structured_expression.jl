@@ -1,3 +1,21 @@
+@testitem "Non-mutating structured scalar constants" begin
+    using DynamicExpressions
+    using ForwardDiff: gradient
+
+    ops = OperatorEnum(2 => (+, *))
+    f = Expression(Node(; val=1.0); operators=ops)
+    g = Expression(Node(; val=2.0); operators=ops)
+    ex = StructuredExpression((; f, g); structure=nt -> nt.f + nt.g * nt.g)
+    c = [3.0, 4.0]
+
+    @test first(get_scalar_constants(set_scalar_constants(ex, c))) == c
+    @test gradient(c) do constants
+        only(set_scalar_constants(ex, constants)(zeros(1, 1)))
+    end == [1.0, 8.0]
+    @test first(get_scalar_constants(ex)) == [1.0, 2.0]
+    @test_throws DimensionMismatch set_scalar_constants(ex, [3.0])
+end
+
 @testitem "Structured scalar setters require exact length" begin
     using DynamicExpressions
 

@@ -60,6 +60,8 @@ end
     @test length(refs) == 1
     @test set_scalar_constants!(tree, values, refs) === tree
     @test isempty(first(get_scalar_constants(tree)))
+    updated = set_scalar_constants(tree, values)
+    @test updated isa typeof(tree) && updated !== tree
 end
 
 @testitem "Array validity is elementwise" begin

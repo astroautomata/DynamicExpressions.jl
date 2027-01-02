@@ -75,8 +75,7 @@ import .NodeModule:
     has_constants,
     count_scalar_constants,
     get_scalar_constants,
-    set_scalar_constants!,
-    set_scalar_constants
+    set_scalar_constants!
 @reexport import .StringsModule: string_tree, print_tree
 import .StringsModule: get_op_name, get_pretty_op_name
 @reexport import .OperatorEnumModule: AbstractOperatorEnum
@@ -98,7 +97,8 @@ import .EvaluateModule: ArrayBuffer, ResultOk
     with_metadata,
     get_contents,
     get_metadata,
-    get_tree
+    get_tree,
+    set_scalar_constants
 import .ExpressionModule:
     get_operators, get_variable_names, Metadata, default_node_type, node_type
 @reexport import .ExpressionAlgebraModule: @declare_expression_operator
