@@ -8,6 +8,7 @@ import ..NodeModule:
     Node,
     preserve_sharing,
     constructorof,
+    with_type_parameters,
     set_children!,
     copy_node,
     count_nodes,
@@ -142,6 +143,23 @@ function set_scalar_constants!(tree::AbstractExpressionNode{T}, constants, refs)
         end
     end
     return tree
+end
+
+"""
+    set_scalar_constants(tree::AbstractExpressionNode{T}, constants) where {T}
+    set_scalar_constants(ex::Expression, constants)
+
+Return a new tree or expression with the given constants, ordered as in
+`get_scalar_constants`. The input is unchanged. A numeric `T` is promoted to
+also hold `eltype(constants)`, so ForwardDiff can differentiate through it:
+
+    ForwardDiff.gradient(c -> loss(set_scalar_constants(tree, c)), constants)
+"""
+function set_scalar_constants(tree::AbstractExpressionNode{T}, constants) where {T}
+    S = T <: Number ? promote_type(T, eltype(constants)) : T
+    new_tree = S === T ? copy(tree) : convert(with_type_parameters(typeof(tree), S), tree)
+    refs = map(Ref, filter(is_node_constant, new_tree))
+    return set_scalar_constants!(new_tree, constants, refs)
 end
 
 ## Assign index to nodes of a tree
