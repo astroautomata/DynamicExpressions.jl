@@ -138,6 +138,11 @@ This holds evaluation policy and call-scoped mutable state.
     evaluation. Fused kernels check only their outputs under `early_exit`, so a `NaN`
     or `Inf` in `X` that an operator maps to a finite value (e.g., `1 / x1` at
     `x1 = Inf`) still completes with `true`; use `Val{false}` if that matters.
+
+# Constructors
+
+- `EvalContext(; fields...)`: Start from the defaults above.
+- `EvalContext(context::EvalContext; fields...)`: Start from `context`, and share its buffer.
 """
 struct EvalContext{T,B,E,BUF<:Union{ArrayBuffer,Nothing},U}
     turbo::Val{T}
@@ -160,6 +165,8 @@ end
 
     return EvalContext(v_turbo, Val(false), v_early_exit, buffer, v_use_fused)
 end
+@unstable @inline EvalContext(c::EvalContext; kws...) =
+    EvalContext(; c.turbo, c.bumper, c.early_exit, c.buffer, c.use_fused, kws...)
 
 Base.@deprecate_binding EvalOptions EvalContext
 
@@ -168,14 +175,9 @@ Base.@deprecate_binding EvalOptions EvalContext
 
 @inline use_fused(eval_context::EvalContext) = eval_context.use_fused isa Val{true}
 
-@inline with_turbo(c::EvalContext, turbo::Val) =
-    EvalContext(turbo, c.bumper, c.early_exit, c.buffer, c.use_fused)
-@inline with_buffer(c::EvalContext, buffer) =
-    EvalContext(c.turbo, c.bumper, c.early_exit, buffer, c.use_fused)
-
 _copy(x) = copy(x)
 _copy(::Nothing) = nothing
-Base.copy(c::EvalContext) = with_buffer(c, _copy(c.buffer))
+Base.copy(c::EvalContext) = EvalContext(c; buffer=_copy(c.buffer))
 
 # A buffer holds arrays of one element type, and cannot serve an evaluation in another.
 _buffer_of(::Type{T}, buffer::ArrayBuffer{<:AbstractMatrix{T}}) where {T} = buffer
@@ -298,11 +300,9 @@ function eval_tree_array(
     T = promote_type(T1, T2)
     tree = convert(with_type_parameters(typeof(tree), T), tree)
     cX = Base.Fix1(convert, T).(cX)
-    _eval_context = _process_deprecated_kws(eval_context, _deprecated_kws)
-    buffer = _buffer_of(T, _eval_context.buffer)
-    return eval_tree_array(
-        tree, cX, operators; eval_context=with_buffer(_eval_context, buffer)
-    )
+    c = _process_deprecated_kws(eval_context, _deprecated_kws)
+    _eval_context = EvalContext(c; buffer=_buffer_of(T, c.buffer))
+    return eval_tree_array(tree, cX, operators; eval_context=_eval_context)
 end
 
 # These are marked unstable due to issues discussed on

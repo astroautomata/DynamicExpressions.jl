@@ -5,12 +5,7 @@ using DynamicExpressions: AbstractExpressionNode
 using DynamicExpressions.NodeModule: get_child
 using DynamicExpressions.UtilsModule: ResultOk
 using DynamicExpressions.EvaluateModule:
-    @return_on_nonfinite_val,
-    EvalContext,
-    get_array,
-    get_feature_array,
-    get_filled_array,
-    with_turbo
+    @return_on_nonfinite_val, EvalContext, get_array, get_feature_array, get_filled_array
 import DynamicExpressions.EvaluateModule:
     deg1_eval,
     deg2_eval,
@@ -55,7 +50,7 @@ function deg1_l2_ll0_lr0_eval(
 ) where {T<:Number,F,F2}
     if !can_vectorize(cX, op, op_l, Val(2))
         return deg1_l2_ll0_lr0_eval(
-            tree, cX, op, op_l, with_turbo(eval_context, Val(false))
+            tree, cX, op, op_l, EvalContext(eval_context; turbo=Val(false))
         )
     end
     if get_child(get_child(tree, 1), 1).constant &&
@@ -112,7 +107,9 @@ function deg1_l1_ll0_eval(
     eval_context::EvalContext{true},
 ) where {T<:Number,F,F2}
     if !can_vectorize(cX, op, op_l, Val(1))
-        return deg1_l1_ll0_eval(tree, cX, op, op_l, with_turbo(eval_context, Val(false)))
+        return deg1_l1_ll0_eval(
+            tree, cX, op, op_l, EvalContext(eval_context; turbo=Val(false))
+        )
     end
     if get_child(get_child(tree, 1), 1).constant
         val_ll = get_child(get_child(tree, 1), 1).val

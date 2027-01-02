@@ -552,6 +552,21 @@ end
     @test copied_no_buffer.buffer === nothing
 end
 
+@testitem "EvalContext from another one" begin
+    using DynamicExpressions
+    using DynamicExpressions: ArrayBuffer
+
+    # No field has its default value, so a field that is not passed on shows up.
+    buffer = ArrayBuffer(zeros(5, 10), Ref(0))
+    context = EvalContext(; turbo=true, early_exit=false, buffer, use_fused=false)
+
+    @test EvalContext(context) === context
+    @test EvalContext(context; early_exit=true) ===
+        EvalContext(; turbo=true, buffer, use_fused=false)
+    @test @inferred(EvalContext(context; turbo=Val(false), buffer=nothing)) ===
+        EvalContext(; early_exit=false, use_fused=false)
+end
+
 @testitem "Test Inf val" begin
     using DynamicExpressions
 
