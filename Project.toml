@@ -16,6 +16,7 @@ TOML = "fa267f1f-6049-4f14-aa54-33bafae1ed76"
 
 [weakdeps]
 Distributed = "8ba89e20-285c-5b6f-9357-94700520ee1b"
+ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
 Serialization = "9e88b42a-f829-5b0c-bbe9-9e923198166b"
 LoopVectorization = "bdcacae8-1622-11e9-2a5c-532679323890"
 Optim = "429524aa-4258-5aef-a3af-852621145aeb"
@@ -25,6 +26,7 @@ Zygote = "e88e6eb3-aa80-5325-afca-941959d7151f"
 
 [extensions]
 DynamicExpressionsDistributedExt = ["Distributed", "Serialization"]
+DynamicExpressionsForwardDiffExt = "ForwardDiff"
 DynamicExpressionsLoopVectorizationExt = "LoopVectorization"
 DynamicExpressionsOptimExt = ["Optim", "NLSolversBase"]
 DynamicExpressionsSymbolicUtilsExt = "SymbolicUtils"
@@ -35,6 +37,7 @@ ChainRulesCore = "1.25.1"
 Compat = "4.16"
 Distributed = "1"
 DispatchDoctor = "0.4"
+ForwardDiff = "0.10, 1"
 Interfaces = "0.3"
 LoopVectorization = "0.12.174"
 MacroTools = "0.5.16"
@@ -50,6 +53,7 @@ Random = "1"
 TOML = "1"
 
 [extras]
+ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
 LoopVectorization = "bdcacae8-1622-11e9-2a5c-532679323890"
 Optim = "429524aa-4258-5aef-a3af-852621145aeb"
 NLSolversBase = "d41bc354-129a-5804-8e4c-c37616107c6c"
