@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.14.1](https://github.com/astroautomata/DynamicExpressions.jl/compare/v2.14.0...v2.14.1) (2027-01-02)
+
+
+### Bug Fixes
+
+* ignore a buffer of another element type in mixed-type evaluation ([#291](https://github.com/astroautomata/DynamicExpressions.jl/issues/291)) ([9024e1a](https://github.com/astroautomata/DynamicExpressions.jl/commit/9024e1a9899e0f883b10b9d3d447f3f222d9efa3))
+* use the non-turbo fused kernels when [@turbo](https://github.com/turbo) cannot vectorize ([#289](https://github.com/astroautomata/DynamicExpressions.jl/issues/289)) ([f0da977](https://github.com/astroautomata/DynamicExpressions.jl/commit/f0da977ea147228e9e311fe77d37a83c80ba3480))
+
 ## [2.14.0](https://github.com/astroautomata/DynamicExpressions.jl/compare/v2.13.0...v2.14.0) (2026-10-25)
 
 
