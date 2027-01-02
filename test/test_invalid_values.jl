@@ -85,6 +85,30 @@ end
     @test all(x -> x isa Force && !DE.is_valid(x), output)
 end
 
+@testitem "Invalid values of dual numbers" begin
+    using DynamicExpressions: DynamicExpressions as DE
+    using ForwardDiff: Dual, derivative, gradient, partials, value
+
+    ops = DE.OperatorEnum(; unary_operators=(log,), define_helper_functions=false)
+    tree = DE.Node{Float64}(; op=1, l=DE.Node{Float64}(; feature=1))
+    f(z) = only(tree(fill(z, 1, 1), ops))
+
+    @test derivative(f, 2.0) ≈ 0.5
+    @test isnan(derivative(f, 0.0))
+    @test derivative(z -> derivative(f, z), 2.0) ≈ -0.25
+    @test isnan(derivative(z -> derivative(f, z), 0.0))
+    @test all(isnan, gradient(z -> f(z[1] * z[2]), [0.0, 1.0]))
+
+    D = Dual{Nothing,Float32,2}
+    for T in (D, Dual{Nothing,D,3}, Complex{D})
+        x = @inferred DE.invalid_value(T)
+        @test x isa T
+        @test !DE.is_valid(x)
+    end
+    @test isnan(value(DE.invalid_value(D)))
+    @test all(isnan, partials(DE.invalid_value(D)))
+end
+
 @testitem "Numeric invalid intermediates without scalar constructors" begin
     using DynamicExpressions: DynamicExpressions as DE
 
