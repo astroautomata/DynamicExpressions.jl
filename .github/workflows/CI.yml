@@ -17,10 +17,11 @@ on:
       - 'benchmark/**'
       - '.github/workflows/**'
       - 'Project.toml'
+  merge_group:
 
 jobs:
   test:
-    name: Julia ${{ matrix.julia-version }} - ${{ matrix.os }} - ${{ github.event_name }}
+    name: Julia ${{ matrix.julia-version }} - ${{ matrix.os }} - ${{ github.event_name == 'merge_group' && 'pull_request' || github.event_name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
