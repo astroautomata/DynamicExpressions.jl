@@ -223,3 +223,31 @@ end
     @test_throws BoundsError eval_tree_array(tree, [1.0; 2.0;;], operators; eval_context)
     @test storage[3, 1] == 7.0
 end
+
+@testitem "Buffers in mixed-type evaluation" begin
+    using DynamicExpressions
+    using DynamicExpressions: ArrayBuffer
+
+    operators = OperatorEnum(; binary_operators=[+, *])
+    x1, x2 = Node(Float32; feature=1), Node(Float32; feature=2)
+    scaled = Node(; op=2, l=x1, r=Node(Float32; val=2.0f0))
+    tree = Node(; op=1, l=Node(; op=1, l=scaled, r=x2), r=x1)
+    X = [0.1 0.2; 0.3 0.4]
+    expected = eval_tree_array(tree, X, operators)
+    @test expected[1] ≈ [0.6, 1.0] atol = 1e-12
+
+    # The tree is evaluated in Float64, so only a Float64 buffer can be used.
+    for (array, is_used) in (
+            (zeros(Float32, 5, 2), false),
+            (Vector{Float32}[], false),
+            (zeros(Float64, 5, 2), true),
+            (Vector{Float64}[], true),
+        ),
+        use_fused in (false, true)
+
+        buffer = ArrayBuffer(copy(array), Ref(0))
+        eval_context = EvalContext(; buffer, use_fused)
+        @test eval_tree_array(tree, X, operators; eval_context) == expected
+        @test (buffer.index[] > 0) == is_used
+    end
+end
