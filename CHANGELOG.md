@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.14.2](https://github.com/astroautomata/DynamicExpressions.jl/compare/v2.14.1...v2.14.2) (2027-01-02)
+
+
+### Bug Fixes
+
+* define invalid_value for ForwardDiff dual numbers ([#294](https://github.com/astroautomata/DynamicExpressions.jl/issues/294)) ([bdd48c4](https://github.com/astroautomata/DynamicExpressions.jl/commit/bdd48c4d765107899b431d9ba4b8f3b478713433))
+
 ## [2.14.1](https://github.com/astroautomata/DynamicExpressions.jl/compare/v2.14.0...v2.14.1) (2027-01-02)
 
 
