@@ -1,26 +1,3 @@
-@testitem "Non-mutating parametric scalar constants" begin
-    using DynamicExpressions
-    using ForwardDiff: gradient
-
-    ops = OperatorEnum(2 => (+,); define_helper_functions=false)
-    a = ParametricNode(; val=1.0)
-    p = ParametricNode(Float64; feature=1)
-    p.is_parameter = true
-    p.parameter = 1
-    ex = ParametricExpression(
-        ParametricNode(; op=1, l=a, r=p); operators=ops, parameters=[2.0 3.0]
-    )
-
-    c = [4.0, 5.0, 6.0]
-    @test first(get_scalar_constants(set_scalar_constants(ex, c))) == c
-    @test gradient(c) do constants
-        sum(
-            set_scalar_constants(ex, constants)(zeros(eltype(constants), 1, 3), [1, 2, 1])
-        )
-    end == [3.0, 2.0, 1.0]
-    @test first(get_scalar_constants(ex)) == [1.0, 2.0, 3.0]
-end
-
 @testitem "Parametric leaf equality respects active tags" begin
     using DynamicExpressions
     using DynamicExpressions.ParametricExpressionModule: set_leaf!

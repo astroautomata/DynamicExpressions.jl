@@ -87,6 +87,29 @@ end
     @test extract_gradient(d_ex, ex) ≈ [5.0]
 end
 
+@testitem "ForwardDiff through set_scalar_constants" begin
+    using DynamicExpressions
+    using ForwardDiff: gradient
+
+    operators = OperatorEnum(2 => (+, *))
+    x, a, b = GraphNode(Float64; feature=1), GraphNode(; val=1.0), GraphNode(; val=2.0)
+    graph = (a * x + a) + b
+    X = [1.0 2.0 3.0]
+
+    cases = (
+        (graph, [5.0, 7.0], [9.0, 3.0]),  # `a` is shared, so it is one constant
+        (Node(graph), [5.0, 6.0, 7.0], [6.0, 3.0, 3.0]),  # `a` is two constants
+    )
+    for (tree, constants, expected) in cases
+        ex = Expression(tree; operators)
+        original = copy(ex)
+        @test get_scalar_constants(set_scalar_constants(ex, constants))[1] == constants
+        @test gradient(c -> sum(set_scalar_constants(ex, c)(X)), constants) == expected
+        @test_throws DimensionMismatch set_scalar_constants(ex, [1.0])
+        @test ex == original
+    end
+end
+
 @testitem "Expression simplification" begin
     using DynamicExpressions
 

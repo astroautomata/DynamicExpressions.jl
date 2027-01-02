@@ -8,6 +8,7 @@ using DynamicExpressions:
     OperatorEnum,
     get_scalar_constants,
     set_scalar_constants!,
+    set_scalar_constants,
     pack_scalar_constants!,
     unpack_scalar_constants,
     count_scalar_constants,
@@ -225,6 +226,7 @@ Base.invokelatest(
             18.0,
         ]
         set_scalar_constants!(tree, constants .+ 5.0, refs)
+        @test get_scalar_constants(set_scalar_constants(tree, constants))[1] == constants
         @test get_scalar_constants(tree, Float64)[1] == constants .+ 5.0
     end,
 )

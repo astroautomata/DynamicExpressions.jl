@@ -20,7 +20,7 @@ import ..NodeUtilsModule:
     count_scalar_constants,
     get_scalar_constants,
     set_scalar_constants!,
-    _copy_for_scalar_constants
+    set_scalar_constants
 import ..NodePreallocationModule: copy_into!, allocate_container
 import ..EvaluateModule: eval_tree_array, differentiable_eval_tree_array
 import ..EvaluateDerivativeModule: eval_grad_tree_array
@@ -330,33 +330,8 @@ end
 function set_scalar_constants!(ex::Expression{T}, constants, refs) where {T}
     return set_scalar_constants!(get_tree(ex), constants, refs)
 end
-
-"""
-    set_scalar_constants(ex, constants)
-
-Return a new expression or tree with scalar constants replaced in the order
-returned by [`get_scalar_constants`](@ref). The input is unchanged and nodes
-shared within a graph remain shared in the result.
-
-Numeric node values and `ParametricExpression` parameters are promoted to
-accommodate `eltype(constants)`, including dual numbers for forward-mode
-automatic differentiation.
-"""
-function set_scalar_constants(
-    ex::Union{AbstractExpressionNode,AbstractExpression}, constants
-)
-    result = _copy_for_scalar_constants(ex, eltype(constants))
-    set_scalar_constants!(result, constants, last(get_scalar_constants(result)))
-    return result
-end
-
-function _copy_for_scalar_constants(ex::AbstractExpression, T::Type)
-    return constructorof(typeof(ex))(
-        _copy_for_scalar_constants(get_contents(ex), T), copy(get_metadata(ex))
-    )
-end
-function _copy_for_scalar_constants(contents::NamedTuple, T::Type)
-    return map(ex -> _copy_for_scalar_constants(ex, T), contents)
+function set_scalar_constants(ex::Expression, constants)
+    return with_contents(ex, set_scalar_constants(get_tree(ex), constants))
 end
 function extract_gradient(
     gradient::@NamedTuple{tree::NT, metadata::Nothing}, ex::Expression{T,N}

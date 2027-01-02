@@ -20,8 +20,7 @@ import ..ExpressionModule:
     default_node_type,
     node_type,
     get_scalar_constants,
-    set_scalar_constants!,
-    _copy_for_scalar_constants
+    set_scalar_constants!
 
 abstract type AbstractStructuredExpression{
     T,F<:Function,N<:AbstractExpressionNode{T},E<:AbstractExpression{T,N},D<:NamedTuple
@@ -175,10 +174,6 @@ function set_scalar_constants!(e::AbstractStructuredExpression, constants, refs)
         cursor[] += n
     end
     return e
-end
-
-function _copy_for_scalar_constants(ex::AbstractStructuredExpression, T::Type)
-    return with_contents(ex, _copy_for_scalar_constants(get_contents(ex), T))
 end
 
 function allocate_container(
