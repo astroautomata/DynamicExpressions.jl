@@ -1,5 +1,159 @@
 # Changelog
 
+## [2.14.1](https://github.com/astroautomata/DynamicExpressions.jl/compare/v2.14.0...v2.14.1) (2027-01-02)
+
+
+### Bug Fixes
+
+* ignore a buffer of another element type in mixed-type evaluation ([#291](https://github.com/astroautomata/DynamicExpressions.jl/issues/291)) ([9024e1a](https://github.com/astroautomata/DynamicExpressions.jl/commit/9024e1a9899e0f883b10b9d3d447f3f222d9efa3))
+* use the non-turbo fused kernels when [@turbo](https://github.com/turbo) cannot vectorize ([#289](https://github.com/astroautomata/DynamicExpressions.jl/issues/289)) ([f0da977](https://github.com/astroautomata/DynamicExpressions.jl/commit/f0da977ea147228e9e311fe77d37a83c80ba3480))
+
+## [2.14.0](https://github.com/astroautomata/DynamicExpressions.jl/compare/v2.13.0...v2.14.0) (2026-10-25)
+
+
+### Bug Fixes
+
+* break sharing when converting GraphNode to Node ([#242](https://github.com/astroautomata/DynamicExpressions.jl/issues/242)) ([a318947](https://github.com/astroautomata/DynamicExpressions.jl/commit/a318947b69d486447243c3a4c5de5b7a17edc693))
+* cache operator names only for singleton callables ([#231](https://github.com/astroautomata/DynamicExpressions.jl/issues/231)) ([ee3cb71](https://github.com/astroautomata/DynamicExpressions.jl/commit/ee3cb716542264308fb38124bb8c51cb637708d7))
+* chained + and * with scalars before the expression ([#254](https://github.com/astroautomata/DynamicExpressions.jl/issues/254)) ([09411fc](https://github.com/astroautomata/DynamicExpressions.jl/commit/09411fce450b43415a067785046c2547e0d33e16))
+* compare and convert nodes across maximum degrees ([#238](https://github.com/astroautomata/DynamicExpressions.jl/issues/238)) ([804d36e](https://github.com/astroautomata/DynamicExpressions.jl/commit/804d36e4ab4d3c925bde7bd3c3eb4eeab59b6515))
+* copy_node(::AbstractExpression) forwards keyword arguments ([#255](https://github.com/astroautomata/DynamicExpressions.jl/issues/255)) ([66f63d6](https://github.com/astroautomata/DynamicExpressions.jl/commit/66f63d6f82edaa3b697a1570837100ca4d395d5b))
+* copying an Expression deep-copies its metadata except operators ([#256](https://github.com/astroautomata/DynamicExpressions.jl/issues/256)) ([1aab38e](https://github.com/astroautomata/DynamicExpressions.jl/commit/1aab38e769288cabf9ba9d4ad84600f6cb5b4e01))
+* differentiable_eval_tree_array flags invalid leaf values ([#275](https://github.com/astroautomata/DynamicExpressions.jl/issues/275)) ([1afa9b1](https://github.com/astroautomata/DynamicExpressions.jl/commit/1afa9b1c0f6ef933968a440a885429ad6fcffe8b))
+* early_exit=false no longer stops at invalid constant subtrees ([#269](https://github.com/astroautomata/DynamicExpressions.jl/issues/269)) ([a0b6a16](https://github.com/astroautomata/DynamicExpressions.jl/commit/a0b6a16ad6ac64446958641c55a65d26c32e21c0))
+* empty-sample ChainRules pullback ([#227](https://github.com/astroautomata/DynamicExpressions.jl/issues/227)) ([59d61d5](https://github.com/astroautomata/DynamicExpressions.jl/commit/59d61d50131546c8e79c7d7a5df3e91bb47cef9e))
+* evaluate ParametricExpression on zero samples ([#246](https://github.com/astroautomata/DynamicExpressions.jl/issues/246)) ([254a612](https://github.com/astroautomata/DynamicExpressions.jl/commit/254a612b7f9c2b925c555947bbc7f108b8c87e69))
+* fused branch kernel checks constant subtrees like the unfused path ([#270](https://github.com/astroautomata/DynamicExpressions.jl/issues/270)) ([625548f](https://github.com/astroautomata/DynamicExpressions.jl/commit/625548fa15307014417c08fae2eb075ad9279016))
+* fused unary kernels apply the outer operator when early exit is off ([#268](https://github.com/astroautomata/DynamicExpressions.jl/issues/268)) ([eecf08d](https://github.com/astroautomata/DynamicExpressions.jl/commit/eecf08de6bfb5584c23ddf5a9932f4ac68f8052b))
+* GraphNode equality must match shared nodes to each other ([#241](https://github.com/astroautomata/DynamicExpressions.jl/issues/241)) ([62cde88](https://github.com/astroautomata/DynamicExpressions.jl/commit/62cde88783ed008a5aea9265102d92118f5e9006))
+* infer maximum degree from children in Node constructors ([#234](https://github.com/astroautomata/DynamicExpressions.jl/issues/234)) ([24ec66d](https://github.com/astroautomata/DynamicExpressions.jl/commit/24ec66d066695b90e8c8078e2600d44492462928))
+* invalid constant leaves fail evaluation even with zero samples ([#267](https://github.com/astroautomata/DynamicExpressions.jl/issues/267)) ([4ecbf3f](https://github.com/astroautomata/DynamicExpressions.jl/commit/4ecbf3faef9b7670166ee5b4b62c77a53be93f08))
+* iterate each shared GraphNode once, and test the node interface on shared trees ([#240](https://github.com/astroautomata/DynamicExpressions.jl/issues/240)) ([af5fba7](https://github.com/astroautomata/DynamicExpressions.jl/commit/af5fba737cfea664b85886bf907339d8cf74549d))
+* keep gradient shape when no gradients are requested on views ([#225](https://github.com/astroautomata/DynamicExpressions.jl/issues/225)) ([509ea42](https://github.com/astroautomata/DynamicExpressions.jl/commit/509ea4204966ff7c729b3cf9759df8ea2d33603c))
+* keep maximum degree in convert(Node, tree) ([#239](https://github.com/astroautomata/DynamicExpressions.jl/issues/239)) ([c501dda](https://github.com/astroautomata/DynamicExpressions.jl/commit/c501dda6ef3e1a1732a9937aff7e4fce68e3d09b))
+* make bumper=true dispatch exactly like bumper=false ([#277](https://github.com/astroautomata/DynamicExpressions.jl/issues/277)) ([de10312](https://github.com/astroautomata/DynamicExpressions.jl/commit/de1031203a34acc5b3000d49a48fc07d59cc7d04))
+* ParametricNode leaf equality checks the leaf kind ([#244](https://github.com/astroautomata/DynamicExpressions.jl/issues/244)) ([da76373](https://github.com/astroautomata/DynamicExpressions.jl/commit/da763734cb34f06819aef889a090d3a6fc2b8982))
+* parse broadcast operator spellings ([#230](https://github.com/astroautomata/DynamicExpressions.jl/issues/230)) ([2c8f6d1](https://github.com/astroautomata/DynamicExpressions.jl/commit/2c8f6d1868221ca062241884208c6eefcb5b3f75))
+* parse NaN, Inf, and -Inf constants ([#229](https://github.com/astroautomata/DynamicExpressions.jl/issues/229)) ([f9b8059](https://github.com/astroautomata/DynamicExpressions.jl/commit/f9b8059ff8408b75246c5f531668a3099bc4e493))
+* reject negative and non-finite NodeSampler weights ([#259](https://github.com/astroautomata/DynamicExpressions.jl/issues/259)) ([39c9ba0](https://github.com/astroautomata/DynamicExpressions.jl/commit/39c9ba032968271a236fa83217ce204cde365e23))
+* rename combine_operators to combine_operators! and support ParametricNode ([#251](https://github.com/astroautomata/DynamicExpressions.jl/issues/251)) ([19aff59](https://github.com/astroautomata/DynamicExpressions.jl/commit/19aff59fb3577778e1a8d36e982dd6827e47aa9c))
+* report incomplete directional derivatives on NaN or Inf ([#226](https://github.com/astroautomata/DynamicExpressions.jl/issues/226)) ([6e967f7](https://github.com/astroautomata/DynamicExpressions.jl/commit/6e967f70a15087b97a2ef1be055483f23388410a))
+* require exact-length input in parametric and structured set_scalar_constants! ([#245](https://github.com/astroautomata/DynamicExpressions.jl/issues/245)) ([e6a699f](https://github.com/astroautomata/DynamicExpressions.jl/commit/e6a699f907c04c77fceea47194046f10e1248e5c))
+* set_scalar_constants! with constants that hold zero scalars ([#250](https://github.com/astroautomata/DynamicExpressions.jl/issues/250)) ([9ae5536](https://github.com/astroautomata/DynamicExpressions.jl/commit/9ae55360a5c571000426ec314ee344e1f3968f5e))
+* size matrix ArrayBuffer slots by sample count and bounds-check them ([#265](https://github.com/astroautomata/DynamicExpressions.jl/issues/265)) ([196c004](https://github.com/astroautomata/DynamicExpressions.jl/commit/196c00474cf1489e158f25d20f27e52f18aa4997))
+* throw BoundsError for feature indices beyond the input rows ([#264](https://github.com/astroautomata/DynamicExpressions.jl/issues/264)) ([be79963](https://github.com/astroautomata/DynamicExpressions.jl/commit/be799636ca3438db588032a5a53682175cbb4fb5))
+
+
+### Performance Improvements
+
+* compile one loop per fused branch kernel instead of one per leaf kind ([#278](https://github.com/astroautomata/DynamicExpressions.jl/issues/278)) ([21cb6bd](https://github.com/astroautomata/DynamicExpressions.jl/commit/21cb6bdd84f193c9d132ba3ac6c1efa893731383))
+
+## [2.13.0](https://github.com/astroautomata/DynamicExpressions.jl/compare/v2.12.0...v2.13.0) (2026-10-14)
+
+
+### Features
+
+* add copy_value to value interface ([#243](https://github.com/astroautomata/DynamicExpressions.jl/issues/243)) ([59c80a8](https://github.com/astroautomata/DynamicExpressions.jl/commit/59c80a8e984543516665625e61385ba71b173986))
+
+
+### Bug Fixes
+
+* copy mutable constant values when copying ParametricNode ([#248](https://github.com/astroautomata/DynamicExpressions.jl/issues/248)) ([7dd6571](https://github.com/astroautomata/DynamicExpressions.jl/commit/7dd65714b5abc630701c5cf304285027319bc82f))
+* honor node_type for interpolated nodes in parse_expression ([#232](https://github.com/astroautomata/DynamicExpressions.jl/issues/232)) ([0e195da](https://github.com/astroautomata/DynamicExpressions.jl/commit/0e195dab1c7accd35f3b0a7f4e65f5e9979ab908))
+* is_valid_array accepts finite arrays whose sum overflows ([#249](https://github.com/astroautomata/DynamicExpressions.jl/issues/249)) ([b9ec1a4](https://github.com/astroautomata/DynamicExpressions.jl/commit/b9ec1a4e57fae3b9c3f6dcdf21c002ae1dee6336))
+* ParametricNode copy keeps the element type ([#261](https://github.com/astroautomata/DynamicExpressions.jl/issues/261)) ([798137a](https://github.com/astroautomata/DynamicExpressions.jl/commit/798137aab57e8581b362976a4767133181c86ba2))
+* parenthesize signed power bases when printing ([#228](https://github.com/astroautomata/DynamicExpressions.jl/issues/228)) ([1eb033d](https://github.com/astroautomata/DynamicExpressions.jl/commit/1eb033d805a4c69dad6362fc35157da529676b2f))
+* precompile workload loops over the selected operator tuples ([#258](https://github.com/astroautomata/DynamicExpressions.jl/issues/258)) ([3bc9329](https://github.com/astroautomata/DynamicExpressions.jl/commit/3bc93298502f643a85539f907d31a251e17db041))
+* raise the intended error for an invalid precompile mode ([#257](https://github.com/astroautomata/DynamicExpressions.jl/issues/257)) ([6dc6027](https://github.com/astroautomata/DynamicExpressions.jl/commit/6dc6027c9103716dc6a6ecebfa484068c3529bd3))
+* throw MissingOperatorError when the operator degree is absent ([#253](https://github.com/astroautomata/DynamicExpressions.jl/issues/253)) ([56ef30c](https://github.com/astroautomata/DynamicExpressions.jl/commit/56ef30c7098c9b5427f1bdd25c2cdc04543b27ac))
+* throw when Node is given r without l ([#235](https://github.com/astroautomata/DynamicExpressions.jl/issues/235)) ([06a1cbf](https://github.com/astroautomata/DynamicExpressions.jl/commit/06a1cbf3a4ba38bda77f072548097a53e4c978f9))
+* throw when set_children! gets more children than the node can hold ([#236](https://github.com/astroautomata/DynamicExpressions.jl/issues/236)) ([c38331c](https://github.com/astroautomata/DynamicExpressions.jl/commit/c38331ccb45862cd81d695ba64bcff407d9934da))
+
+## [2.12.0](https://github.com/astroautomata/DynamicExpressions.jl/compare/v2.11.0...v2.12.0) (2026-09-29)
+
+
+### Performance Improvements
+
+* pack Nodes for Distributed transfers ([#217](https://github.com/astroautomata/DynamicExpressions.jl/issues/217)) ([5487386](https://github.com/astroautomata/DynamicExpressions.jl/commit/5487386872f886522c3c184a95b4df4aa4f08392))
+
+## [2.11.0](https://github.com/SymbolicML/DynamicExpressions.jl/compare/v2.10.1...v2.11.0) (2026-09-10)
+
+
+### Features
+
+* support optional invalid value construction ([#210](https://github.com/SymbolicML/DynamicExpressions.jl/issues/210)) ([328057c](https://github.com/SymbolicML/DynamicExpressions.jl/commit/328057c7bde07291b2c592d6dc96bd4403fc82ea))
+
+## [2.10.1](https://github.com/SymbolicML/DynamicExpressions.jl/compare/v2.10.0...v2.10.1) (2026-08-24)
+
+
+### Bug Fixes
+
+* evaluate module constants generically ([#207](https://github.com/SymbolicML/DynamicExpressions.jl/issues/207)) ([c684f79](https://github.com/SymbolicML/DynamicExpressions.jl/commit/c684f798490299297e98d4342c82ef604fb2e6a9))
+
+## [2.10.0](https://github.com/SymbolicML/DynamicExpressions.jl/compare/v2.9.2...v2.10.0) (2026-08-23)
+
+
+### Features
+
+* add eval_module option to parse_expression ([#204](https://github.com/SymbolicML/DynamicExpressions.jl/issues/204)) ([3f3843b](https://github.com/SymbolicML/DynamicExpressions.jl/commit/3f3843bce882381a7d91b45c9d39896fa7b0b01c))
+
+## [2.9.2](https://github.com/SymbolicML/DynamicExpressions.jl/compare/v2.9.1...v2.9.2) (2026-08-18)
+
+
+### Bug Fixes
+
+* round-trip complex constants ([#201](https://github.com/SymbolicML/DynamicExpressions.jl/issues/201)) ([b422ce3](https://github.com/SymbolicML/DynamicExpressions.jl/commit/b422ce3445930517f3659b38b6b92bafad63700e))
+
+## [2.9.1](https://github.com/SymbolicML/DynamicExpressions.jl/compare/v2.9.0...v2.9.1) (2026-08-11)
+
+
+### Bug Fixes
+
+* support Symbolics.Num conversion ([#196](https://github.com/SymbolicML/DynamicExpressions.jl/issues/196)) ([61ae8a3](https://github.com/SymbolicML/DynamicExpressions.jl/commit/61ae8a3005245ddede8072bc1ad2c8fa4b807f8f))
+
+
+### Performance Improvements
+
+* streamline fused feature indexing ([#198](https://github.com/SymbolicML/DynamicExpressions.jl/issues/198)) ([7b93216](https://github.com/SymbolicML/DynamicExpressions.jl/commit/7b93216c25c437939d0456e169ffc0f2972b2510))
+
+## [2.9.0](https://github.com/SymbolicML/DynamicExpressions.jl/compare/v2.8.0...v2.9.0) (2026-08-08)
+
+
+### Features
+
+* rename eval_options keyword to eval_context ([#192](https://github.com/SymbolicML/DynamicExpressions.jl/issues/192)) ([0ae85fa](https://github.com/SymbolicML/DynamicExpressions.jl/commit/0ae85fac168894ec8732a27763212b5efcee14f1))
+
+## [2.8.0](https://github.com/SymbolicML/DynamicExpressions.jl/compare/v2.7.0...v2.8.0) (2026-08-05)
+
+
+### Features
+
+* rename EvalOptions to EvalContext ([#187](https://github.com/SymbolicML/DynamicExpressions.jl/issues/187)) ([5e7f1bd](https://github.com/SymbolicML/DynamicExpressions.jl/commit/5e7f1bd13076041328cf57638c228f156a157639))
+
+## [2.7.0](https://github.com/SymbolicML/DynamicExpressions.jl/compare/v2.6.0...v2.7.0) (2026-08-04)
+
+
+### Features
+
+* let callers manage ArrayBuffer lifetimes ([#186](https://github.com/SymbolicML/DynamicExpressions.jl/issues/186)) ([622aa6e](https://github.com/SymbolicML/DynamicExpressions.jl/commit/622aa6e7ef0a9706f85b7a4bd4729c7ac0a36f31))
+
+
+### Bug Fixes
+
+* align downgrade compatibility floors ([#182](https://github.com/SymbolicML/DynamicExpressions.jl/issues/182)) ([8b0b87c](https://github.com/SymbolicML/DynamicExpressions.jl/commit/8b0b87cba749fd9a1a43f90abbaa6a127e1d4724))
+
+## [2.6.0](https://github.com/SymbolicML/DynamicExpressions.jl/compare/v2.5.2...v2.6.0) (2026-08-04)
+
+
+### Bug Fixes
+
+* remove default zero(UInt) from hash seed ([#141](https://github.com/SymbolicML/DynamicExpressions.jl/issues/141)) ([bdf8e1b](https://github.com/SymbolicML/DynamicExpressions.jl/commit/bdf8e1bfb5d660a3206b4ddcb158010980564eed))
+
+
+### Performance Improvements
+
+* fuse three-leaf evaluation and reuse contiguous buffers ([#180](https://github.com/SymbolicML/DynamicExpressions.jl/issues/180)) ([e75a912](https://github.com/SymbolicML/DynamicExpressions.jl/commit/e75a9121763521c3c34b9f7ae57a2baa664f8a99))
+
 ## [2.5.2](https://github.com/SymbolicML/DynamicExpressions.jl/compare/v2.5.1...v2.5.2) (2026-03-23)
 
 

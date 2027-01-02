@@ -8,7 +8,8 @@ using ..NodeModule: AbstractExpressionNode, Node, tree_mapreduce
 using ..ExpressionModule:
     AbstractExpression, Metadata, with_contents, with_metadata, unpack_metadata
 using ..ChainRulesModule: NodeTangent
-using ..UtilsModule: Nullable, set_nan!
+using ..UtilsModule: Nullable, set_invalid!
+using ..ValueInterfaceModule: copy_value
 
 import ..NodeModule:
     constructorof,
@@ -125,7 +126,7 @@ end
 preserve_sharing(::Union{Type{<:ParametricNode},ParametricNode}) = false  # COV_EXCL_LINE
 function leaf_copy(t::ParametricNode{T}) where {T}
     if t.constant
-        return constructorof(typeof(t))(; val=t.val)
+        return constructorof(typeof(t))(T; val=copy_value(t.val))
     elseif !t.is_parameter
         return constructorof(typeof(t))(T; feature=t.feature)
     else
@@ -176,13 +177,14 @@ function leaf_hash(h::UInt, t::ParametricNode)
     end
 end
 function leaf_equal(a::ParametricNode, b::ParametricNode)
+    a.constant != b.constant && return false
     if a.constant
-        return b.constant && a.val == b.val
+        return a.val == b.val
     else
         if a.is_parameter
             return b.is_parameter && a.parameter == b.parameter
         else
-            return a.feature == b.feature
+            return !b.is_parameter && a.feature == b.feature
         end
     end
 end
@@ -266,6 +268,11 @@ function get_scalar_constants(ex::ParametricExpression{T}) where {T}
     return combined_scalars, refs
 end
 function set_scalar_constants!(ex::ParametricExpression{T}, x, refs) where {T}
+    length(x) != refs.num_constants + refs.num_parameters && throw(
+        DimensionMismatch(
+            "Expected $(refs.num_constants + refs.num_parameters) scalar constants, got $(length(x))",
+        ),
+    )
     # First, set the usual constants
     set_scalar_constants!(
         get_tree(ex), @view(x[1:(refs.num_constants)]), refs.constant_refs
@@ -365,7 +372,7 @@ function (ex::ParametricExpression)(
     kws...,
 ) where {T}
     (output, flag) = eval_tree_array(ex, X, classes, operators; kws...)
-    !flag && set_nan!(output)
+    !flag && set_invalid!(output)
     return output
 end
 function eval_tree_array(
@@ -376,7 +383,7 @@ function eval_tree_array(
     kws...,
 ) where {T}
     @assert length(classes) == size(X, 2)
-    @assert maximum(classes) <= size(ex.metadata.parameters, 2)  # TODO: Remove when comfortable
+    @assert isempty(classes) || maximum(classes) <= size(ex.metadata.parameters, 2)  # TODO: Remove when comfortable
     parameters = ex.metadata.parameters
     indexed_parameters = [
         parameters[i_parameter, classes[i_row]] for

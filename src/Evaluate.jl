@@ -8,37 +8,58 @@ import ..StringsModule: string_tree
 import ..OperatorEnumModule: AbstractOperatorEnum, OperatorEnum, GenericOperatorEnum
 import ..UtilsModule: fill_similar, counttuple, ResultOk
 import ..NodeUtilsModule: is_constant
-import ..ExtensionInterfaceModule: bumper_eval_tree_array, _is_loopvectorization_loaded
+import ..ExtensionInterfaceModule: _is_loopvectorization_loaded
 import ..ValueInterfaceModule: is_valid, is_valid_array
 
 const OPERATOR_LIMIT_BEFORE_SLOWDOWN = 15
 
-macro return_on_nonfinite_val(eval_options, val, X)
+macro return_on_nonfinite_val(eval_context, val, X)
     :(
-        if $(esc(eval_options)).early_exit isa Val{true} && !is_valid($(esc(val)))
+        if $(esc(eval_context)).early_exit isa Val{true} && !is_valid($(esc(val)))
             return $(ResultOk)(
-                get_array($(esc(eval_options)).buffer, $(esc(X)), axes($(esc(X)), 2)), false
+                get_array($(esc(eval_context)).buffer, $(esc(X)), axes($(esc(X)), 2)), false
             )
         end
     )
 end
 
-macro return_on_nonfinite_array(eval_options, array)
+macro return_on_nonfinite_array(eval_context, array)
     :(
-        if $(esc(eval_options)).early_exit isa Val{true} && !is_valid_array($(esc(array)))
+        if $(esc(eval_context)).early_exit isa Val{true} && !is_valid_array($(esc(array)))
             return $(ResultOk)($(esc(array)), false)
         end
     )
 end
 
-"""Buffer management for array allocations during evaluation."""
-struct ArrayBuffer{A<:AbstractMatrix,R<:Base.RefValue{<:Integer}}
+"""
+Internal arena for array allocations during evaluation.
+
+The creator must call `reset_index!` before each top-level evaluation. Returned arrays
+borrow arena slots and remain valid until the next reset.
+"""
+struct ArrayBuffer{A<:Union{AbstractMatrix,Vector},R<:Base.RefValue{<:Integer}}
     array::A
     index::R
+
+    function ArrayBuffer(
+        array::A, index::R
+    ) where {A<:Union{AbstractMatrix,Vector},R<:Base.RefValue{<:Integer}}
+        if A <: Vector && !isconcretetype(eltype(A))
+            throw(
+                ArgumentError(
+                    "ArrayBuffer storage must have a concrete element type, got $(eltype(A))",
+                ),
+            )
+        end
+        return new{A,R}(array, index)
+    end
 end
 
-function Base.copy(buffer::ArrayBuffer)
+function Base.copy(buffer::ArrayBuffer{<:AbstractMatrix})
     return ArrayBuffer(copy(buffer.array), Ref(buffer.index[]))
+end
+function Base.copy(buffer::ArrayBuffer{<:Vector})
+    return ArrayBuffer(deepcopy(buffer.array), Ref(buffer.index[]))
 end
 
 reset_index!(buffer::ArrayBuffer) = buffer.index[] = 0
@@ -50,56 +71,75 @@ function get_array(::Nothing, template::AbstractArray, axes...)
     return similar(template, axes...)
 end
 
-function get_array(buffer::ArrayBuffer, template::AbstractArray, axes...)
+function get_array(buffer::ArrayBuffer{<:AbstractMatrix}, template::AbstractArray, axes...)
     i = next_index!(buffer)
-    out = @view(buffer.array[i, :])
+    out = @view(buffer.array[i, axes...])
     return out
+end
+
+function get_array(buffer::ArrayBuffer{<:Vector}, template::AbstractArray, axes...)
+    i = next_index!(buffer)
+    if i > length(buffer.array)
+        push!(buffer.array, similar(template, axes...))
+    elseif Base.axes(buffer.array[i]) != axes
+        buffer.array[i] = similar(template, axes...)
+    end
+    return buffer.array[i]
 end
 
 function get_filled_array(::Nothing, value, template::AbstractArray, axes...)
     return fill_similar(value, template, axes...)
 end
 function get_filled_array(buffer::ArrayBuffer, value, template::AbstractArray, axes...)
-    i = next_index!(buffer)
-    @inbounds buffer.array[i, :] .= value
-    return @view(buffer.array[i, :])
+    return fill!(get_array(buffer, template, axes...), value)
 end
 
 function get_feature_array(::Nothing, X::AbstractMatrix, feature::Integer)
     return @inbounds(X[feature, :])
 end
 function get_feature_array(buffer::ArrayBuffer, X::AbstractMatrix, feature::Integer)
-    i = next_index!(buffer)
-    @inbounds buffer.array[i, :] .= X[feature, :]
-    return @view(buffer.array[i, :])
+    out = get_array(buffer, X, axes(X, 2))
+    @inbounds copyto!(out, @view(X[feature, :]))
+    return out
 end
 
-"""
-    EvalOptions
+# Kernels read features without bounds checks, so check each feature row once here.
+@inline function first_feature_index(X::AbstractArray, feature::Integer)
+    checkbounds(X, feature, :)
+    return firstindex(X) + feature - firstindex(X, 1)
+end
 
-This holds options for expression evaluation, such as evaluation backend.
+@inline feature_at(X, input_index, feature, j, ::IndexLinear) = @inbounds X[input_index]
+@inline feature_at(X, input_index, feature, j, _) = @inbounds X[feature, j]
+
+"""
+    EvalContext
+
+This holds evaluation policy and call-scoped mutable state.
 
 # Fields
 
 - `turbo::Val{T}=Val(false)`: If `Val{true}`, use LoopVectorization.jl for faster
     evaluation.
-- `bumper::Val{B}=Val(false)`: If `Val{true}`, use Bumper.jl for faster evaluation.
+- `bumper::Val{B}=Val(false)`: Deprecated; has no effect.
 - `early_exit::Val{E}=Val(true)`: If `Val{true}`, any element of any step becoming
     `NaN` or `Inf` will terminate the computation. For `eval_tree_array`, this will
     result in the second return value, the completion flag, being `false`. For 
-    calling an expression using `tree(X)`, this will result in `NaN`s filling
-    the entire buffer. This early exit is performed to avoid wasting compute cycles.
-    Setting `Val{false}` will continue the computation as usual and thus result in
-    `NaN`s only in the elements that actually have `NaN`s.
+    calling an expression using `tree(X)`, this fills the entire buffer with
+    `invalid_value(T)`, which defaults to NaN for floating-point types.
+    Setting `Val{false}` disables early termination.
 - `buffer::Union{ArrayBuffer,Nothing}`: If not `nothing`, use this buffer for evaluation.
     This should be an instance of `ArrayBuffer` which has an `array` field and an
-    `index` field used to iterate which buffer slot to use.
+    `index` field used to iterate which buffer slot to use. The buffer creator must
+    reset its index before each top-level evaluation.
 - `use_fused::Val{U}=Val(true)`: If `Val{true}`, use fused kernels for faster
     evaluation. Setting this to `Val{false}` will skip the fused kernels, meaning that
     you would only need to overload `deg0_eval`, `deg1_eval` and `deg2_eval` for custom
-    evaluation.
+    evaluation. Fused kernels check only their outputs under `early_exit`, so a `NaN`
+    or `Inf` in `X` that an operator maps to a finite value (e.g., `1 / x1` at
+    `x1 = Inf`) still completes with `true`; use `Val{false}` if that matters.
 """
-struct EvalOptions{T,B,E,BUF<:Union{ArrayBuffer,Nothing},U}
+struct EvalContext{T,B,E,BUF<:Union{ArrayBuffer,Nothing},U}
     turbo::Val{T}
     bumper::Val{B}
     early_exit::Val{E}
@@ -107,7 +147,7 @@ struct EvalOptions{T,B,E,BUF<:Union{ArrayBuffer,Nothing},U}
     use_fused::Val{U}
 end
 
-@unstable function EvalOptions(;
+@unstable function EvalContext(;
     turbo::Union{Bool,Val}=Val(false),
     bumper::Union{Bool,Val}=Val(false),
     early_exit::Union{Bool,Val}=Val(true),
@@ -115,51 +155,65 @@ end
     use_fused::Union{Bool,Val}=Val(true),
 )
     v_turbo = _to_bool_val(turbo)
-    v_bumper = _to_bool_val(bumper)
     v_early_exit = _to_bool_val(early_exit)
     v_use_fused = _to_bool_val(use_fused)
 
-    if v_bumper isa Val{true}
-        @assert buffer === nothing
-    end
-
-    return EvalOptions(v_turbo, v_bumper, v_early_exit, buffer, v_use_fused)
+    return EvalContext(v_turbo, Val(false), v_early_exit, buffer, v_use_fused)
 end
+
+Base.@deprecate_binding EvalOptions EvalContext
 
 @unstable @inline _to_bool_val(x::Bool) = x ? Val(true) : Val(false)
 @inline _to_bool_val(::Val{T}) where {T} = Val(T::Bool)
 
-@inline use_fused(eval_options::EvalOptions) = eval_options.use_fused isa Val{true}
+@inline use_fused(eval_context::EvalContext) = eval_context.use_fused isa Val{true}
 
 _copy(x) = copy(x)
 _copy(::Nothing) = nothing
-function Base.copy(eval_options::EvalOptions)
-    return EvalOptions(;
-        turbo=eval_options.turbo,
-        bumper=eval_options.bumper,
-        early_exit=eval_options.early_exit,
-        buffer=_copy(eval_options.buffer),
-        use_fused=eval_options.use_fused,
+function Base.copy(eval_context::EvalContext)
+    return EvalContext(;
+        turbo=eval_context.turbo,
+        bumper=eval_context.bumper,
+        early_exit=eval_context.early_exit,
+        buffer=_copy(eval_context.buffer),
+        use_fused=eval_context.use_fused,
     )
 end
 
-@unstable function _process_deprecated_kws(eval_options, deprecated_kws)
+# A buffer holds arrays of one element type, and cannot serve an evaluation in another.
+_buffer_of(::Type{T}, buffer::ArrayBuffer{<:AbstractMatrix{T}}) where {T} = buffer
+_buffer_of(::Type{T}, buffer::ArrayBuffer{<:Vector{<:AbstractArray{T}}}) where {T} = buffer
+_buffer_of(::Type, _) = nothing
+
+@unstable function _process_deprecated_kws(eval_context, deprecated_kws)
+    eval_options = get(deprecated_kws, :eval_options, nothing)
     turbo = get(deprecated_kws, :turbo, nothing)
     bumper = get(deprecated_kws, :bumper, nothing)
-    if any(Base.Fix2(∉, (:turbo, :bumper)), keys(deprecated_kws))
+    if any(Base.Fix2(∉, (:eval_options, :turbo, :bumper)), keys(deprecated_kws))
         throw(ArgumentError("Invalid keyword argument(s): $(keys(deprecated_kws))"))
     end
-    if !isempty(deprecated_kws)
+    if haskey(deprecated_kws, :eval_options)
+        Base.depwarn(
+            "The `eval_options` keyword is deprecated; use `eval_context` instead.",
+            :eval_tree_array,
+        )
         @assert(
-            eval_options === nothing,
-            "Cannot use both `eval_options` and deprecated flags `turbo` and `bumper`."
+            eval_context === nothing,
+            "Cannot use both `eval_context` and deprecated `eval_options`."
+        )
+        eval_context = eval_options
+    end
+    if turbo !== nothing || bumper !== nothing
+        @assert(
+            eval_context === nothing,
+            "Cannot use both `eval_context` and deprecated flags `turbo` and `bumper`."
         )
         # TODO: We don't do a depwarn as it can GREATLY bottleneck the search speed.
     end
-    if eval_options !== nothing
-        return eval_options
+    if eval_context !== nothing
+        return eval_context
     else
-        return EvalOptions(;
+        return EvalContext(;
             turbo=turbo === nothing ? Val(false) : turbo,
             bumper=bumper === nothing ? Val(false) : bumper,
         )
@@ -171,7 +225,7 @@ end
         tree::AbstractExpressionNode{T},
         cX::AbstractMatrix{T},
         operators::OperatorEnum;
-        eval_options::Union{EvalOptions,Nothing}=nothing,
+        eval_context::Union{EvalContext,Nothing}=nothing,
     ) where {T}
 
 Evaluate a binary tree (equation) over a given input data matrix. The
@@ -182,7 +236,7 @@ and triplets of operations for lower memory usage.
 - `tree::AbstractExpressionNode`: The root node of the tree to evaluate.
 - `cX::AbstractMatrix{T}`: The input data to evaluate the tree on, with shape `[num_features, num_rows]`.
 - `operators::OperatorEnum`: The operators used in the tree.
-- `eval_options::Union{EvalOptions,Nothing}`: See [`EvalOptions`](@ref) for documentation
+- `eval_context::Union{EvalContext,Nothing}`: See [`EvalContext`](@ref) for documentation
     on the different evaluation modes.
 
 
@@ -212,33 +266,22 @@ function eval_tree_array(
     tree::AbstractExpressionNode{T},
     cX::AbstractMatrix{T},
     operators::OperatorEnum;
-    eval_options::Union{EvalOptions,Nothing}=nothing,
+    eval_context::Union{EvalContext,Nothing}=nothing,
     _deprecated_kws...,
 ) where {T}
-    _eval_options = _process_deprecated_kws(eval_options, _deprecated_kws)
-    if _eval_options.turbo isa Val{true} || _eval_options.bumper isa Val{true}
+    _eval_context = _process_deprecated_kws(eval_context, _deprecated_kws)
+    if _eval_context.turbo isa Val{true}
         @assert T in (Float32, Float64)
     end
-    if _eval_options.turbo isa Val{true}
+    if _eval_context.turbo isa Val{true}
         _is_loopvectorization_loaded(0) ||
             error("Please load the LoopVectorization.jl package to use this feature.")
     end
-    if (_eval_options.turbo isa Val{true} || _eval_options.bumper isa Val{true}) &&
-        !(T <: Number)
-        error(
-            "Bumper and LoopVectorization features are only compatible with numeric element types",
-        )
-    end
-    if _eval_options.bumper isa Val{true}
-        return bumper_eval_tree_array(tree, cX, operators, _eval_options)
-    end
 
-    reset_index!(_eval_options.buffer)
-
-    result = _eval_tree_array(tree, cX, operators, _eval_options)
+    result = _eval_tree_array(tree, cX, operators, _eval_context)
     return (
         result.x,
-        result.ok && (_eval_options.early_exit isa Val{false} || is_valid_array(result.x)),
+        result.ok && (_eval_context.early_exit isa Val{false} || is_valid_array(result.x)),
     )
 end
 
@@ -252,12 +295,17 @@ function eval_tree_array(
     tree::AbstractExpressionNode{T1},
     cX::AbstractMatrix{T2},
     operators::OperatorEnum;
-    kws...,
+    eval_context::Union{EvalContext,Nothing}=nothing,
+    _deprecated_kws...,
 ) where {T1,T2}
     T = promote_type(T1, T2)
     tree = convert(with_type_parameters(typeof(tree), T), tree)
     cX = Base.Fix1(convert, T).(cX)
-    return eval_tree_array(tree, cX, operators; kws...)
+    c = _process_deprecated_kws(eval_context, _deprecated_kws)
+    _eval_context = EvalContext(
+        c.turbo, c.bumper, c.early_exit, _buffer_of(T, c.buffer), c.use_fused
+    )
+    return eval_tree_array(tree, cX, operators; eval_context=_eval_context)
 end
 
 # These are marked unstable due to issues discussed on
@@ -272,35 +320,35 @@ function _eval_tree_array(
     tree::AbstractExpressionNode{T,D},
     cX::AbstractMatrix{T},
     operators::OperatorEnum,
-    eval_options::EvalOptions,
+    eval_context::EvalContext,
 )::ResultOk where {T,D}
     # First, we see if there are only constants in the tree - meaning
     # we can just return the constant result.
     if tree.degree == 0
-        return deg0_eval(tree, cX, eval_options)
+        return deg0_eval(tree, cX, eval_context)
     elseif is_constant(tree)
         # Speed hack for constant trees.
-        const_result = dispatch_constant_tree(tree, operators)::ResultOk{T}
-        !const_result.ok &&
-            return ResultOk(get_array(eval_options.buffer, cX, axes(cX, 2)), false)
+        const_result =
+            dispatch_constant_tree(tree, operators, eval_context.early_exit)::ResultOk{T}
+        eval_context.early_exit isa Val{true} &&
+            !const_result.ok &&
+            return ResultOk(get_array(eval_context.buffer, cX, axes(cX, 2)), false)
         return ResultOk(
-            get_filled_array(eval_options.buffer, const_result.x, cX, axes(cX, 2)), true
+            get_filled_array(eval_context.buffer, const_result.x, cX, axes(cX, 2)), true
         )
     elseif tree.degree == 1
         op_idx = tree.op
-        return dispatch_deg1_eval(tree, cX, op_idx, operators, eval_options)
+        return dispatch_deg1_eval(tree, cX, op_idx, operators, eval_context)
     elseif D == 2 || tree.degree == 2
-        # TODO - add op(op2(x, y), z) and op(x, op2(y, z))
-        # op(x, y), where x, y are constants or variables.
         op_idx = tree.op
-        return dispatch_deg2_eval(tree, cX, op_idx, operators, eval_options)
+        return dispatch_deg2_eval(tree, cX, op_idx, operators, eval_context)
     else
-        return dispatch_degn_eval(tree, cX, operators, eval_options)
+        return dispatch_degn_eval(tree, cX, operators, eval_context)
     end
 end
 
 @generated function degn_eval(
-    cumulators::NTuple{N,<:AbstractVector{T}}, op::F, ::EvalOptions{false}
+    cumulators::NTuple{N,<:AbstractVector{T}}, op::F, ::EvalContext{false}
 )::ResultOk where {N,T,F}
     # Fast general implementation of `cumulators[1] .= op.(cumulators[1], cumulators[2], ...)`
     quote
@@ -316,26 +364,28 @@ function deg2_eval(
     cumulator_l::AbstractVector{T},
     cumulator_r::AbstractVector{T},
     op::F,
-    eval_options::EvalOptions,
+    eval_context::EvalContext,
 )::ResultOk where {T,F}
-    return degn_eval((cumulator_l, cumulator_r), op, eval_options)
+    return degn_eval((cumulator_l, cumulator_r), op, eval_context)
 end
 
 function deg1_eval(
-    cumulator::AbstractVector{T}, op::F, eval_options::EvalOptions
+    cumulator::AbstractVector{T}, op::F, eval_context::EvalContext
 )::ResultOk where {T,F}
-    return degn_eval((cumulator,), op, eval_options)
+    return degn_eval((cumulator,), op, eval_context)
 end
 
 function deg0_eval(
-    tree::AbstractExpressionNode{T}, cX::AbstractMatrix{T}, eval_options::EvalOptions
+    tree::AbstractExpressionNode{T}, cX::AbstractMatrix{T}, eval_context::EvalContext
 )::ResultOk where {T}
     if tree.constant
         return ResultOk(
-            get_filled_array(eval_options.buffer, tree.val, cX, axes(cX, 2)), true
+            get_filled_array(eval_context.buffer, tree.val, cX, axes(cX, 2)),
+            eval_context.early_exit isa Val{false} || is_valid(tree.val),
         )
     else
-        return ResultOk(get_feature_array(eval_options.buffer, cX, tree.feature), true)
+        checkbounds(cX, tree.feature, :)
+        return ResultOk(get_feature_array(eval_context.buffer, cX, tree.feature), true)
     end
 end
 
@@ -356,8 +406,8 @@ end
 
 # TODO: Hack to fix type instability in some branches that can't be inferred.
 # It does this using the other branches, which _can_ be inferred.
-@unstable function _get_return_type(tree, cX, eval_options)
-    return Core.Compiler.return_type(deg0_eval, typeof((tree, cX, eval_options)))
+@unstable function _get_return_type(tree, cX, eval_context)
+    return Core.Compiler.return_type(deg0_eval, typeof((tree, cX, eval_context)))
 end
 
 # This basically forms an if statement over the operators for the degree.
@@ -366,18 +416,18 @@ function inner_dispatch_degn_eval(
     cX::AbstractMatrix{T},
     ::Val{degree},
     operators::OperatorEnum,
-    eval_options::EvalOptions,
+    eval_context::EvalContext,
 ) where {T,degree}
     return _inner_dispatch_degn_eval(
-        tree, cX, Val(degree), operators, eval_options
-    )::(_get_return_type(tree, cX, eval_options))
+        tree, cX, Val(degree), operators, eval_context
+    )::(_get_return_type(tree, cX, eval_context))
 end
 @generated function _inner_dispatch_degn_eval(
     tree::AbstractExpressionNode{T},
     cX::AbstractMatrix{T},
     ::Val{degree},
     operators::O,
-    eval_options::EvalOptions,
+    eval_context::EvalContext,
 ) where {T,degree,O<:OperatorEnum}
     nops = get_nops(O, Val(degree))
     return quote
@@ -385,9 +435,9 @@ end
         Base.Cartesian.@nexprs(  # COV_EXCL_LINE
             $degree,
             i -> begin  # COV_EXCL_LINE
-                result_i = _eval_tree_array(cs[i], cX, operators, eval_options)
+                result_i = _eval_tree_array(cs[i], cX, operators, eval_context)
                 !result_i.ok && return result_i
-                @return_on_nonfinite_array(eval_options, result_i.x)
+                @return_on_nonfinite_array(eval_context, result_i.x)
             end
         )
         op_idx = tree.op
@@ -396,7 +446,7 @@ end
             $nops,
             i -> i == op_idx,  # COV_EXCL_LINE
             i -> begin  # COV_EXCL_LINE
-                degn_eval(cumulators, get_op(operators, Val($degree), Val(i)), eval_options)
+                degn_eval(cumulators, get_op(operators, Val($degree), Val(i)), eval_context)
             end,
         )
     end
@@ -407,7 +457,7 @@ end
     tree::AbstractExpressionNode{T,D},
     cX::AbstractMatrix{T},
     operators::OperatorEnum,
-    eval_options::EvalOptions,
+    eval_context::EvalContext,
 ) where {T,D}
     return quote
         # If statement over degrees
@@ -416,7 +466,7 @@ end
             $D,
             d -> d == degree,  # COV_EXCL_LINE
             d -> begin  # COV_EXCL_LINE
-                inner_dispatch_degn_eval(tree, cX, Val(d), operators, eval_options)
+                inner_dispatch_degn_eval(tree, cX, Val(d), operators, eval_context)
             end,
         )
     end
@@ -426,55 +476,109 @@ end
     cX::AbstractMatrix{T},
     op_idx::Integer,
     operators::OperatorEnum,
-    eval_options::EvalOptions,
+    eval_context::EvalContext,
 ) where {T}
     nbin = get_nops(operators, Val(2))
     long_compilation_time = nbin > OPERATOR_LIMIT_BEFORE_SLOWDOWN
+    supports_branch_fusion = T <: Number
     if long_compilation_time
         return quote
-            result_l = _eval_tree_array(get_child(tree, 1), cX, operators, eval_options)
+            result_l = _eval_tree_array(get_child(tree, 1), cX, operators, eval_context)
             !result_l.ok && return result_l
-            @return_on_nonfinite_array(eval_options, result_l.x)
-            result_r = _eval_tree_array(get_child(tree, 2), cX, operators, eval_options)
+            @return_on_nonfinite_array(eval_context, result_l.x)
+            result_r = _eval_tree_array(get_child(tree, 2), cX, operators, eval_context)
             !result_r.ok && return result_r
-            @return_on_nonfinite_array(eval_options, result_r.x)
+            @return_on_nonfinite_array(eval_context, result_r.x)
             # op(x, y), for any x or y
-            deg2_eval(result_l.x, result_r.x, operators.binops[op_idx], eval_options)
+            deg2_eval(result_l.x, result_r.x, operators.binops[op_idx], eval_context)
         end
     end
     return quote
-        fused = use_fused(eval_options)
+        fused = use_fused(eval_context)
         return Base.Cartesian.@nif(
             $nbin,
             i -> i == op_idx,  # COV_EXCL_LINE
             i -> let op = operators.binops[i]  # COV_EXCL_LINE
                 if fused && get_child(tree, 1).degree == 0 && get_child(tree, 2).degree == 0
-                    deg2_l0_r0_eval(tree, cX, op, eval_options)
+                    deg2_l0_r0_eval(tree, cX, op, eval_context)
                 elseif fused && get_child(tree, 2).degree == 0
-                    result_l = _eval_tree_array(get_child(tree, 1), cX, operators, eval_options)
-                    !result_l.ok && return result_l
-                    @return_on_nonfinite_array(eval_options, result_l.x)
-                    # op(x, y), where y is a constant or variable but x is not.
-                    deg2_r0_eval(tree, result_l.x, cX, op, eval_options)
+                    left = get_child(tree, 1)
+                    if $supports_branch_fusion &&
+                        left.degree == 2 &&
+                        get_child(left, 1).degree == 0 &&
+                        get_child(left, 2).degree == 0
+                        dispatch_deg2_branch0_eval(
+                            tree,
+                            cX,
+                            op,
+                            left.op,
+                            operators.binops,
+                            Val(:left),
+                            eval_context,
+                        )
+                    else
+                        result_l = _eval_tree_array(left, cX, operators, eval_context)
+                        !result_l.ok && return result_l
+                        @return_on_nonfinite_array(eval_context, result_l.x)
+                        # op(x, y), where y is a constant or variable but x is not.
+                        deg2_r0_eval(tree, result_l.x, cX, op, eval_context)
+                    end
                 elseif fused && get_child(tree, 1).degree == 0
-                    result_r = _eval_tree_array(get_child(tree, 2), cX, operators, eval_options)
-                    !result_r.ok && return result_r
-                    @return_on_nonfinite_array(eval_options, result_r.x)
-                    # op(x, y), where x is a constant or variable but y is not.
-                    deg2_l0_eval(tree, result_r.x, cX, op, eval_options)
+                    right = get_child(tree, 2)
+                    if $supports_branch_fusion &&
+                        right.degree == 2 &&
+                        get_child(right, 1).degree == 0 &&
+                        get_child(right, 2).degree == 0
+                        dispatch_deg2_branch0_eval(
+                            tree,
+                            cX,
+                            op,
+                            right.op,
+                            operators.binops,
+                            Val(:right),
+                            eval_context,
+                        )
+                    else
+                        result_r = _eval_tree_array(right, cX, operators, eval_context)
+                        !result_r.ok && return result_r
+                        @return_on_nonfinite_array(eval_context, result_r.x)
+                        # op(x, y), where x is a constant or variable but y is not.
+                        deg2_l0_eval(tree, result_r.x, cX, op, eval_context)
+                    end
                 else
-                    result_l = _eval_tree_array(get_child(tree, 1), cX, operators, eval_options)
+                    result_l = _eval_tree_array(get_child(tree, 1), cX, operators, eval_context)
                     !result_l.ok && return result_l
-                    @return_on_nonfinite_array(eval_options, result_l.x)
+                    @return_on_nonfinite_array(eval_context, result_l.x)
                     result_r = _eval_tree_array(
-                        get_child(tree, 2), cX, operators, eval_options
+                        get_child(tree, 2), cX, operators, eval_context
                     )
                     !result_r.ok && return result_r
-                    @return_on_nonfinite_array(eval_options, result_r.x)
+                    @return_on_nonfinite_array(eval_context, result_r.x)
                     # op(x, y), for any x or y
-                    deg2_eval(result_l.x, result_r.x, op, eval_options)
+                    deg2_eval(result_l.x, result_r.x, op, eval_context)
                 end
             end
+        )
+    end
+end
+
+@generated function dispatch_deg2_branch0_eval(
+    tree::AbstractExpressionNode{T},
+    cX::AbstractMatrix{T},
+    op::F,
+    branch_op_idx::Integer,
+    binops,
+    side_val::Val{side},
+    eval_context::EvalContext,
+) where {T,F,side}
+    nbin = counttuple(binops)
+    quote
+        Base.Cartesian.@nif(
+            $nbin,
+            i -> i == branch_op_idx,  # COV_EXCL_LINE
+            i -> begin  # COV_EXCL_LINE
+                deg2_branch0_eval(tree, cX, op, binops[i], side_val, eval_context)
+            end,
         )
     end
 end
@@ -483,22 +587,22 @@ end
     cX::AbstractMatrix{T},
     op_idx::Integer,
     operators::OperatorEnum,
-    eval_options::EvalOptions,
+    eval_context::EvalContext,
 ) where {T}
     nuna = get_nops(operators, Val(1))
     long_compilation_time = nuna > OPERATOR_LIMIT_BEFORE_SLOWDOWN
     if long_compilation_time
         return quote
-            result = _eval_tree_array(get_child(tree, 1), cX, operators, eval_options)
+            result = _eval_tree_array(get_child(tree, 1), cX, operators, eval_context)
             !result.ok && return result
-            @return_on_nonfinite_array(eval_options, result.x)
-            deg1_eval(result.x, operators.unaops[op_idx], eval_options)
+            @return_on_nonfinite_array(eval_context, result.x)
+            deg1_eval(result.x, operators.unaops[op_idx], eval_context)
         end
     end
     # This @nif lets us generate an if statement over choice of operator,
     # which means the compiler will be able to completely avoid type inference on operators.
     return quote
-        fused = use_fused(eval_options)
+        fused = use_fused(eval_context)
         Base.Cartesian.@nif(
             $nuna,
             i -> i == op_idx,  # COV_EXCL_LINE
@@ -510,7 +614,7 @@ end
                     # op(op2(x, y)), where x, y, z are constants or variables.
                     l_op_idx = get_child(tree, 1).op
                     dispatch_deg1_l2_ll0_lr0_eval(
-                        tree, cX, op, l_op_idx, operators.binops, eval_options
+                        tree, cX, op, l_op_idx, operators.binops, eval_context
                     )
                 elseif fused &&
                     get_child(tree, 1).degree == 1 &&
@@ -518,14 +622,14 @@ end
                     # op(op2(x)), where x is a constant or variable.
                     l_op_idx = get_child(tree, 1).op
                     dispatch_deg1_l1_ll0_eval(
-                        tree, cX, op, l_op_idx, operators.unaops, eval_options
+                        tree, cX, op, l_op_idx, operators.unaops, eval_context
                     )
                 else
                     # op(x), for any x.
-                    result = _eval_tree_array(get_child(tree, 1), cX, operators, eval_options)
+                    result = _eval_tree_array(get_child(tree, 1), cX, operators, eval_context)
                     !result.ok && return result
-                    @return_on_nonfinite_array(eval_options, result.x)
-                    deg1_eval(result.x, op, eval_options)
+                    @return_on_nonfinite_array(eval_context, result.x)
+                    deg1_eval(result.x, op, eval_context)
                 end
             end
         )
@@ -537,7 +641,7 @@ end
     op::F,
     l_op_idx::Integer,
     binops,
-    eval_options::EvalOptions,
+    eval_context::EvalContext,
 ) where {T,F}
     nbin = counttuple(binops)
     # (Note this is only called from dispatch_deg1_eval, which has already
@@ -547,7 +651,7 @@ end
             $nbin,
             j -> j == l_op_idx,  # COV_EXCL_LINE
             j -> let op_l = binops[j]  # COV_EXCL_LINE
-                deg1_l2_ll0_lr0_eval(tree, cX, op, op_l, eval_options)
+                deg1_l2_ll0_lr0_eval(tree, cX, op, op_l, eval_context)
             end,
         )
     end
@@ -558,7 +662,7 @@ end
     op::F,
     l_op_idx::Integer,
     unaops,
-    eval_options::EvalOptions,
+    eval_context::EvalContext,
 )::ResultOk where {T,F}
     nuna = counttuple(unaops)
     quote
@@ -566,7 +670,7 @@ end
             $nuna,
             j -> j == l_op_idx,  # COV_EXCL_LINE
             j -> let op_l = unaops[j]  # COV_EXCL_LINE
-                deg1_l1_ll0_eval(tree, cX, op, op_l, eval_options)
+                deg1_l1_ll0_eval(tree, cX, op, op_l, eval_context)
             end,
         )
     end
@@ -577,49 +681,67 @@ function deg1_l2_ll0_lr0_eval(
     cX::AbstractMatrix{T},
     op::F,
     op_l::F2,
-    eval_options::EvalOptions{false,false},
+    eval_context::EvalContext{false},
 ) where {T,F,F2}
+    index_style = IndexStyle(typeof(cX))
+    early_exit = eval_context.early_exit isa Val{true}
     if get_child(get_child(tree, 1), 1).constant &&
         get_child(get_child(tree, 1), 2).constant
         val_ll = get_child(get_child(tree, 1), 1).val
         val_lr = get_child(get_child(tree, 1), 2).val
-        @return_on_nonfinite_val(eval_options, val_ll, cX)
-        @return_on_nonfinite_val(eval_options, val_lr, cX)
+        @return_on_nonfinite_val(eval_context, val_ll, cX)
+        @return_on_nonfinite_val(eval_context, val_lr, cX)
         x_l = op_l(val_ll, val_lr)::T
-        @return_on_nonfinite_val(eval_options, x_l, cX)
+        @return_on_nonfinite_val(eval_context, x_l, cX)
         x = op(x_l)::T
-        @return_on_nonfinite_val(eval_options, x, cX)
-        return ResultOk(get_filled_array(eval_options.buffer, x, cX, axes(cX, 2)), true)
+        @return_on_nonfinite_val(eval_context, x, cX)
+        return ResultOk(get_filled_array(eval_context.buffer, x, cX, axes(cX, 2)), true)
     elseif get_child(get_child(tree, 1), 1).constant
         val_ll = get_child(get_child(tree, 1), 1).val
-        @return_on_nonfinite_val(eval_options, val_ll, cX)
+        @return_on_nonfinite_val(eval_context, val_ll, cX)
         feature_lr = get_child(get_child(tree, 1), 2).feature
-        cumulator = get_array(eval_options.buffer, cX, axes(cX, 2))
+        input_lr_index = first_feature_index(cX, feature_lr)
+        feature_stride = size(cX, 1)
+        cumulator = get_array(eval_context.buffer, cX, axes(cX, 2))
         @inbounds @simd for j in axes(cX, 2)
-            x_l = op_l(val_ll, cX[feature_lr, j])::T
-            x = is_valid(x_l) ? op(x_l)::T : T(Inf)
+            x_l =
+                op_l(val_ll, feature_at(cX, input_lr_index, feature_lr, j, index_style))::T
+            x = early_exit && !is_valid(x_l) ? x_l : op(x_l)::T
             cumulator[j] = x
+            input_lr_index += feature_stride
         end  # COV_EXCL_LINE
         return ResultOk(cumulator, true)
     elseif get_child(get_child(tree, 1), 2).constant
         feature_ll = get_child(get_child(tree, 1), 1).feature
+        input_ll_index = first_feature_index(cX, feature_ll)
+        feature_stride = size(cX, 1)
         val_lr = get_child(get_child(tree, 1), 2).val
-        @return_on_nonfinite_val(eval_options, val_lr, cX)
-        cumulator = get_array(eval_options.buffer, cX, axes(cX, 2))
+        @return_on_nonfinite_val(eval_context, val_lr, cX)
+        cumulator = get_array(eval_context.buffer, cX, axes(cX, 2))
         @inbounds @simd for j in axes(cX, 2)
-            x_l = op_l(cX[feature_ll, j], val_lr)::T
-            x = is_valid(x_l) ? op(x_l)::T : T(Inf)
+            x_l =
+                op_l(feature_at(cX, input_ll_index, feature_ll, j, index_style), val_lr)::T
+            x = early_exit && !is_valid(x_l) ? x_l : op(x_l)::T
             cumulator[j] = x
+            input_ll_index += feature_stride
         end  # COV_EXCL_LINE
         return ResultOk(cumulator, true)
     else
         feature_ll = get_child(get_child(tree, 1), 1).feature
         feature_lr = get_child(get_child(tree, 1), 2).feature
-        cumulator = get_array(eval_options.buffer, cX, axes(cX, 2))
+        input_ll_index = first_feature_index(cX, feature_ll)
+        input_lr_index = first_feature_index(cX, feature_lr)
+        feature_stride = size(cX, 1)
+        cumulator = get_array(eval_context.buffer, cX, axes(cX, 2))
         @inbounds @simd for j in axes(cX, 2)
-            x_l = op_l(cX[feature_ll, j], cX[feature_lr, j])::T
-            x = is_valid(x_l) ? op(x_l)::T : T(Inf)
+            x_l = op_l(
+                feature_at(cX, input_ll_index, feature_ll, j, index_style),
+                feature_at(cX, input_lr_index, feature_lr, j, index_style),
+            )::T
+            x = early_exit && !is_valid(x_l) ? x_l : op(x_l)::T
             cumulator[j] = x
+            input_ll_index += feature_stride
+            input_lr_index += feature_stride
         end  # COV_EXCL_LINE
         return ResultOk(cumulator, true)
     end
@@ -631,26 +753,118 @@ function deg1_l1_ll0_eval(
     cX::AbstractMatrix{T},
     op::F,
     op_l::F2,
-    eval_options::EvalOptions{false,false},
+    eval_context::EvalContext{false},
 ) where {T,F,F2}
+    index_style = IndexStyle(typeof(cX))
+    early_exit = eval_context.early_exit isa Val{true}
     if get_child(get_child(tree, 1), 1).constant
         val_ll = get_child(get_child(tree, 1), 1).val
-        @return_on_nonfinite_val(eval_options, val_ll, cX)
+        @return_on_nonfinite_val(eval_context, val_ll, cX)
         x_l = op_l(val_ll)::T
-        @return_on_nonfinite_val(eval_options, x_l, cX)
+        @return_on_nonfinite_val(eval_context, x_l, cX)
         x = op(x_l)::T
-        @return_on_nonfinite_val(eval_options, x, cX)
-        return ResultOk(get_filled_array(eval_options.buffer, x, cX, axes(cX, 2)), true)
+        @return_on_nonfinite_val(eval_context, x, cX)
+        return ResultOk(get_filled_array(eval_context.buffer, x, cX, axes(cX, 2)), true)
     else
         feature_ll = get_child(get_child(tree, 1), 1).feature
-        cumulator = get_array(eval_options.buffer, cX, axes(cX, 2))
+        input_ll_index = first_feature_index(cX, feature_ll)
+        feature_stride = size(cX, 1)
+        cumulator = get_array(eval_context.buffer, cX, axes(cX, 2))
         @inbounds @simd for j in axes(cX, 2)
-            x_l = op_l(cX[feature_ll, j])::T
-            x = is_valid(x_l) ? op(x_l)::T : T(Inf)
+            x_l = op_l(feature_at(cX, input_ll_index, feature_ll, j, index_style))::T
+            x = early_exit && !is_valid(x_l) ? x_l : op(x_l)::T
             cumulator[j] = x
+            input_ll_index += feature_stride
         end  # COV_EXCL_LINE
         return ResultOk(cumulator, true)
     end
+end
+
+@inline function _fused_binary3(
+    op::F, branch_op::F2, x1::T, x2::T, x3::T, ::Val{:left}, ::Val{early_exit}
+) where {T<:Number,F,F2,early_exit}
+    branch_x = branch_op(x1, x2)::T
+    return if early_exit && (!is_valid(branch_x) || !is_valid(x3))
+        is_valid(branch_x) ? x3 : branch_x
+    else
+        op(branch_x, x3)::T
+    end
+end
+
+@inline function _fused_binary3(
+    op::F, branch_op::F2, x1::T, x2::T, x3::T, ::Val{:right}, ::Val{early_exit}
+) where {T<:Number,F,F2,early_exit}
+    branch_x = branch_op(x2, x3)::T
+    return if early_exit && (!is_valid(x1) || !is_valid(branch_x))
+        is_valid(x1) ? branch_x : x1
+    else
+        op(x1, branch_x)::T
+    end
+end
+
+@noinline function branch0_leaves(
+    tree::AbstractExpressionNode{T}, ::Val{side}, ::Val{early_exit}
+) where {T,side,early_exit}
+    branch = side === :left ? get_child(tree, 1) : get_child(tree, 2)
+    leaves = if side === :left
+        (get_child(branch, 1), get_child(branch, 2), get_child(tree, 2))
+    else
+        (get_child(tree, 1), get_child(branch, 1), get_child(branch, 2))
+    end
+    ok = !(early_exit && any(leaf -> leaf.constant && !is_valid(leaf.val), leaves))
+    features = map(leaf -> leaf.constant ? one(UInt16) : leaf.feature, leaves)
+    values = map(leaf -> leaf.constant ? leaf.val : zero(T), leaves)
+    bounds = map(leaf -> leaf.constant ? -1 : typemax(Int), leaves)
+    return ok, features, values, bounds
+end
+
+function deg2_branch0_eval(
+    tree::AbstractExpressionNode{T},
+    cX::AbstractMatrix{T},
+    op::F,
+    branch_op::F2,
+    ::Val{side},
+    eval_context::EvalContext{false},
+) where {T<:Number,F,F2,side}
+    index_style = IndexStyle(typeof(cX))
+    ok, features, values, bounds = branch0_leaves(tree, Val(side), eval_context.early_exit)
+    cumulator = get_array(eval_context.buffer, cX, axes(cX, 2))
+    ok || return ResultOk(cumulator, false)
+    feature1, feature2, feature3 = features
+    value1, value2, value3 = values
+    bound1, bound2, bound3 = bounds
+    input1_index = first_feature_index(cX, feature1)
+    input2_index = first_feature_index(cX, feature2)
+    input3_index = first_feature_index(cX, feature3)
+    feature_stride = size(cX, 1)
+    constant1, constant2, constant3 = map(==(-1), bounds)
+    if side === :left && constant1 && constant2
+        val_branch = branch_op(value1, value2)::T
+        @return_on_nonfinite_val(eval_context, val_branch, cX)
+    elseif side === :right && constant2 && constant3
+        val_branch = branch_op(value2, value3)::T
+        @return_on_nonfinite_val(eval_context, val_branch, cX)
+    end
+    side_val = Val(side)
+    early_exit = eval_context.early_exit
+    first_sample = first(axes(cX, 2))
+    @inbounds @simd for j in axes(cX, 2)
+        offset = j - first_sample
+        x1 = ifelse(
+            offset > bound1, value1, feature_at(cX, input1_index, feature1, j, index_style)
+        )
+        x2 = ifelse(
+            offset > bound2, value2, feature_at(cX, input2_index, feature2, j, index_style)
+        )
+        x3 = ifelse(
+            offset > bound3, value3, feature_at(cX, input3_index, feature3, j, index_style)
+        )
+        cumulator[j] = _fused_binary3(op, branch_op, x1, x2, x3, side_val, early_exit)
+        input1_index += feature_stride
+        input2_index += feature_stride
+        input3_index += feature_stride
+    end  # COV_EXCL_LINE
+    return ResultOk(cumulator, true)
 end
 
 # op(x, y), for x, y either constants or variables.
@@ -658,43 +872,58 @@ function deg2_l0_r0_eval(
     tree::AbstractExpressionNode{T},
     cX::AbstractMatrix{T},
     op::F,
-    eval_options::EvalOptions{false,false},
+    eval_context::EvalContext{false},
 ) where {T,F}
+    index_style = IndexStyle(typeof(cX))
     if get_child(tree, 1).constant && get_child(tree, 2).constant
         val_l = get_child(tree, 1).val
-        @return_on_nonfinite_val(eval_options, val_l, cX)
+        @return_on_nonfinite_val(eval_context, val_l, cX)
         val_r = get_child(tree, 2).val
-        @return_on_nonfinite_val(eval_options, val_r, cX)
+        @return_on_nonfinite_val(eval_context, val_r, cX)
         x = op(val_l, val_r)::T
-        @return_on_nonfinite_val(eval_options, x, cX)
-        return ResultOk(get_filled_array(eval_options.buffer, x, cX, axes(cX, 2)), true)
+        @return_on_nonfinite_val(eval_context, x, cX)
+        return ResultOk(get_filled_array(eval_context.buffer, x, cX, axes(cX, 2)), true)
     elseif get_child(tree, 1).constant
-        cumulator = get_array(eval_options.buffer, cX, axes(cX, 2))
+        cumulator = get_array(eval_context.buffer, cX, axes(cX, 2))
         val_l = get_child(tree, 1).val
-        @return_on_nonfinite_val(eval_options, val_l, cX)
+        @return_on_nonfinite_val(eval_context, val_l, cX)
         feature_r = get_child(tree, 2).feature
+        input_r_index = first_feature_index(cX, feature_r)
+        feature_stride = size(cX, 1)
         @inbounds @simd for j in axes(cX, 2)
-            x = op(val_l, cX[feature_r, j])::T
+            x = op(val_l, feature_at(cX, input_r_index, feature_r, j, index_style))::T
             cumulator[j] = x
+            input_r_index += feature_stride
         end  # COV_EXCL_LINE
         return ResultOk(cumulator, true)
     elseif get_child(tree, 2).constant
-        cumulator = get_array(eval_options.buffer, cX, axes(cX, 2))
+        cumulator = get_array(eval_context.buffer, cX, axes(cX, 2))
         feature_l = get_child(tree, 1).feature
+        input_l_index = first_feature_index(cX, feature_l)
+        feature_stride = size(cX, 1)
         val_r = get_child(tree, 2).val
-        @return_on_nonfinite_val(eval_options, val_r, cX)
+        @return_on_nonfinite_val(eval_context, val_r, cX)
         @inbounds @simd for j in axes(cX, 2)
-            x = op(cX[feature_l, j], val_r)::T
+            x = op(feature_at(cX, input_l_index, feature_l, j, index_style), val_r)::T
             cumulator[j] = x
+            input_l_index += feature_stride
         end  # COV_EXCL_LINE
         return ResultOk(cumulator, true)
     else
-        cumulator = get_array(eval_options.buffer, cX, axes(cX, 2))
+        cumulator = get_array(eval_context.buffer, cX, axes(cX, 2))
         feature_l = get_child(tree, 1).feature
         feature_r = get_child(tree, 2).feature
+        input_l_index = first_feature_index(cX, feature_l)
+        input_r_index = first_feature_index(cX, feature_r)
+        feature_stride = size(cX, 1)
         @inbounds @simd for j in axes(cX, 2)
-            x = op(cX[feature_l, j], cX[feature_r, j])::T
+            x = op(
+                feature_at(cX, input_l_index, feature_l, j, index_style),
+                feature_at(cX, input_r_index, feature_r, j, index_style),
+            )::T
             cumulator[j] = x
+            input_l_index += feature_stride
+            input_r_index += feature_stride
         end  # COV_EXCL_LINE
         return ResultOk(cumulator, true)
     end
@@ -706,11 +935,12 @@ function deg2_l0_eval(
     cumulator::AbstractVector{T},
     cX::AbstractArray{T},
     op::F,
-    eval_options::EvalOptions{false,false},
+    eval_context::EvalContext{false},
 ) where {T,F}
+    index_style = IndexStyle(typeof(cX))
     if get_child(tree, 1).constant
         val = get_child(tree, 1).val
-        @return_on_nonfinite_val(eval_options, val, cX)
+        @return_on_nonfinite_val(eval_context, val, cX)
         @inbounds @simd for j in eachindex(cumulator)
             x = op(val, cumulator[j])::T
             cumulator[j] = x
@@ -718,9 +948,12 @@ function deg2_l0_eval(
         return ResultOk(cumulator, true)
     else
         feature = get_child(tree, 1).feature
+        input_index = first_feature_index(cX, feature)
+        feature_stride = size(cX, 1)
         @inbounds @simd for j in eachindex(cumulator)
-            x = op(cX[feature, j], cumulator[j])::T
+            x = op(feature_at(cX, input_index, feature, j, index_style), cumulator[j])::T
             cumulator[j] = x
+            input_index += feature_stride
         end  # COV_EXCL_LINE
         return ResultOk(cumulator, true)
     end
@@ -732,11 +965,12 @@ function deg2_r0_eval(
     cumulator::AbstractVector{T},
     cX::AbstractArray{T},
     op::F,
-    eval_options::EvalOptions{false,false},
+    eval_context::EvalContext{false},
 ) where {T,F}
+    index_style = IndexStyle(typeof(cX))
     if get_child(tree, 2).constant
         val = get_child(tree, 2).val
-        @return_on_nonfinite_val(eval_options, val, cX)
+        @return_on_nonfinite_val(eval_context, val, cX)
         @inbounds @simd for j in eachindex(cumulator)
             x = op(cumulator[j], val)::T
             cumulator[j] = x
@@ -744,24 +978,30 @@ function deg2_r0_eval(
         return ResultOk(cumulator, true)
     else
         feature = get_child(tree, 2).feature
+        input_index = first_feature_index(cX, feature)
+        feature_stride = size(cX, 1)
         @inbounds @simd for j in eachindex(cumulator)
-            x = op(cumulator[j], cX[feature, j])::T
+            x = op(cumulator[j], feature_at(cX, input_index, feature, j, index_style))::T
             cumulator[j] = x
+            input_index += feature_stride
         end  # COV_EXCL_LINE
         return ResultOk(cumulator, true)
     end
 end
 
 """
-    dispatch_constant_tree(tree::AbstractExpressionNode{T}, operators::OperatorEnum) where {T}
+    dispatch_constant_tree(tree::AbstractExpressionNode{T}, operators::OperatorEnum, v_early_exit::Val{early_exit}=Val(true))
 
 Evaluate a tree which is assumed to not contain any variable nodes. This
 gives better performance, as we do not need to perform computation
-over an entire array when the values are all the same.
+over an entire array when the values are all the same. With `v_early_exit=Val(false)`,
+invalid intermediate values do not stop the evaluation.
 """
 @generated function dispatch_constant_tree(
-    tree::AbstractExpressionNode{T,D}, operators::OperatorEnum
-) where {T,D}
+    tree::AbstractExpressionNode{T,D},
+    operators::OperatorEnum,
+    v_early_exit::Val{early_exit}=Val(true),
+) where {T,D,early_exit}
     quote
         deg = tree.degree
         deg == 0 && return deg0_eval_constant(tree)
@@ -769,7 +1009,7 @@ over an entire array when the values are all the same.
             $D,
             i -> i == deg,  # COV_EXCL_LINE
             i -> begin  # COV_EXCL_LINE
-                inner_dispatch_degn_eval_constant(tree, Val(i), operators)
+                inner_dispatch_degn_eval_constant(tree, Val(i), operators, v_early_exit)
             end,
         )
     end
@@ -777,18 +1017,20 @@ end
 
 # Now that we have the degree, we can get the operator
 @generated function inner_dispatch_degn_eval_constant(
-    tree::AbstractExpressionNode{T}, ::Val{degree}, operators::OperatorEnum
-) where {T,degree}
+    tree::AbstractExpressionNode{T},
+    ::Val{degree},
+    operators::OperatorEnum,
+    v_early_exit::Val{early_exit},
+) where {T,degree,early_exit}
     nops = get_nops(operators, Val(degree))
     get_inputs = quote
         cs = get_children(tree, Val($degree))
         Base.Cartesian.@nexprs(  # COV_EXCL_LINE
             $degree,
             i -> begin  # COV_EXCL_LINE
-                input_i = let result = dispatch_constant_tree(cs[i], operators)
-                    !result.ok && return result
-                    result.x
-                end
+                result_i = dispatch_constant_tree(cs[i], operators, v_early_exit)
+                early_exit && !result_i.ok && return result_i
+                input_i = result_i.x
             end
         )
         inputs = Base.Cartesian.@ntuple($degree, i -> input_i)
@@ -859,9 +1101,10 @@ function deg0_diff_eval(
     tree::AbstractExpressionNode{T1}, cX::AbstractMatrix{T}, operators::OperatorEnum
 )::ResultOk where {T<:Number,T1}
     if tree.constant
-        ResultOk(fill_similar(one(T), cX, axes(cX, 2)) .* tree.val, true)
+        ResultOk(fill_similar(one(T), cX, axes(cX, 2)) .* tree.val, is_valid(tree.val))
     else
-        ResultOk(cX[tree.feature, :], true)
+        out = cX[tree.feature, :]
+        ResultOk(out, is_valid_array(out))
     end
 end
 

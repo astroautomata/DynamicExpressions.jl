@@ -5,7 +5,7 @@ using DispatchDoctor: @unstable
 
 using ..NodeModule: AbstractExpressionNode, Node
 using ..OperatorEnumModule: AbstractOperatorEnum, OperatorEnum
-using ..UtilsModule: Undefined
+using ..UtilsModule: Undefined, _is_static
 using ..ChainRulesModule: NodeTangent
 
 import ..NodeModule:
@@ -27,7 +27,7 @@ import ..EvaluateDerivativeModule: eval_grad_tree_array
 import ..EvaluationHelpersModule: _grad_evaluator
 import ..StringsModule: string_tree, print_tree
 import ..ChainRulesModule: extract_gradient
-import ..SimplifyModule: combine_operators, simplify_tree!
+import ..SimplifyModule: combine_operators!, simplify_tree!
 
 """A wrapper for a named tuple to avoid piracy."""
 struct Metadata{NT<:NamedTuple}
@@ -40,9 +40,11 @@ Base.propertynames(x::Metadata) = propertynames(unpack_metadata(x))
     return getproperty(unpack_metadata(x), f)
 end
 Base.show(io::IO, x::Metadata) = print(io, "Metadata(", unpack_metadata(x), ")")
-@inline _copy(x) = copy(x)
+@inline _copy(x) = _is_static(x) ? x : deepcopy(x)
+@inline _copy(x::AbstractArray) = _is_static(eltype(x)) ? copy(x) : deepcopy(x)
+# Operators stay shared: they can hold closures over user state.
+@inline _copy(x::AbstractOperatorEnum) = x
 @inline _copy(x::NamedTuple) = copy_named_tuple(x)
-@inline _copy(::Nothing) = nothing
 @inline function copy_named_tuple(nt::NamedTuple)
     return NamedTuple{keys(nt)}(map(_copy, values(nt)))
 end
@@ -288,7 +290,7 @@ end
 #! format: off
 @unstable constructorof(::Type{E}) where {E<:AbstractExpression} = Base.typename(E).wrapper
 @unstable constructorof(::Type{<:Expression}) = Expression
-copy_node(ex::AbstractExpression; kws...) = copy(ex)
+copy_node(ex::AbstractExpression; kws...) = copy(ex; kws...)
 count_nodes(ex::AbstractExpression; kws...) = count_nodes(get_tree(ex); kws...)
 
 function tree_mapreduce(
@@ -348,7 +350,7 @@ end
 
 Convert an expression to a string representation.
 
-This method unpacks the operators and variable names from the expression and calls [`string_tree`](@ref StringsModule.string_tree) for `AbstractExpressionNode`.
+This method unpacks the operators and variable names from the expression and calls [`string_tree`](@ref DynamicExpressions.StringsModule.string_tree) for `AbstractExpressionNode`.
 
 # Arguments
 
@@ -422,7 +424,7 @@ end
 
 Evaluate an expression over a given input data matrix.
 
-This method unpacks the operators from the expression and calls [`eval_tree_array`](@ref EvaluateModule.eval_tree_array) for `AbstractExpressionNode`.
+This method unpacks the operators from the expression and calls [`eval_tree_array`](@ref DynamicExpressions.EvaluateModule.eval_tree_array) for `AbstractExpressionNode`.
 
 # Arguments
 
@@ -460,7 +462,7 @@ end
 
 Compute the forward-mode derivative of an expression.
 
-This method unpacks the operators from the expression and calls [`eval_grad_tree_array`](@ref EvaluateDerivativeModule.eval_grad_tree_array) for `AbstractExpressionNode`.
+This method unpacks the operators from the expression and calls [`eval_grad_tree_array`](@ref DynamicExpressions.EvaluateDerivativeModule.eval_grad_tree_array) for `AbstractExpressionNode`.
 
 # Arguments
 

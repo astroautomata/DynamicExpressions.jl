@@ -38,7 +38,7 @@ function test_all_combinations(; binary_operators, unary_operators, turbo, types
         # Trivial:
         for l in (x, c)
             @ignore_domain_error eval_tree_array(
-                l, X, operators; eval_options=EvalOptions(; turbo=use_turbo)
+                l, X, operators; eval_context=EvalContext(; turbo=use_turbo)
             )
         end
 
@@ -47,7 +47,7 @@ function test_all_combinations(; binary_operators, unary_operators, turbo, types
             tree = Node(i, l, r)
             tree = convert(Node{T}, tree)
             @ignore_domain_error eval_tree_array(
-                tree, X, operators; eval_options=EvalOptions(; turbo=use_turbo)
+                tree, X, operators; eval_context=EvalContext(; turbo=use_turbo)
             )
         end
 
@@ -56,33 +56,33 @@ function test_all_combinations(; binary_operators, unary_operators, turbo, types
             tree = Node(j, l)
             tree = convert(Node{T}, tree)
             @ignore_domain_error eval_tree_array(
-                tree, X, operators; eval_options=EvalOptions(; turbo=use_turbo)
+                tree, X, operators; eval_context=EvalContext(; turbo=use_turbo)
             )
 
             tree = Node(j, Node(k, l))
             tree = convert(Node{T}, tree)
             @ignore_domain_error eval_tree_array(
-                tree, X, operators; eval_options=EvalOptions(; turbo=use_turbo)
+                tree, X, operators; eval_context=EvalContext(; turbo=use_turbo)
             )
         end
 
         # Both operators
-        for i in eachindex(binary_operators),
-            j1 in eachindex(unary_operators),
-            j2 in eachindex(unary_operators),
+        for i in eachindex(binops),
+            j1 in eachindex(unaops),
+            j2 in eachindex(unaops),
             l in (x, c),
             r in (x, c)
 
             tree = Node(i, Node(j1, l), Node(j2, r))
             tree = convert(Node{T}, tree)
             @ignore_domain_error eval_tree_array(
-                tree, X, operators; eval_options=EvalOptions(; turbo=use_turbo)
+                tree, X, operators; eval_context=EvalContext(; turbo=use_turbo)
             )
 
             tree = Node(j1, Node(i, l, r))
             tree = convert(Node{T}, tree)
             @ignore_domain_error eval_tree_array(
-                tree, X, operators; eval_options=EvalOptions(; turbo=use_turbo)
+                tree, X, operators; eval_context=EvalContext(; turbo=use_turbo)
             )
         end
     end
@@ -135,7 +135,7 @@ function test_functions_on_trees(::Type{T}, operators) where {T}
     has_operators(tree)
     has_constants(tree)
     set_scalar_constants!(tree, get_scalar_constants(tree)...)
-    combine_operators(tree, operators)
+    combine_operators!(tree, operators)
     simplify_tree!(tree, operators)
     return nothing
 end
@@ -150,7 +150,7 @@ macro maybe_setup_workload(mode, ex)
         elseif $(esc(mode)) == :precompile
             $(esc(precompile_ex))
         else
-            error("Invalid value for mode: " * show($(esc(mode))))
+            error("Invalid value for mode: " * repr($(esc(mode))))
         end
     end
 end
@@ -165,7 +165,7 @@ macro maybe_compile_workload(mode, ex)
         elseif $(esc(mode)) == :precompile
             $(esc(precompile_ex))
         else
-            error("Invalid value for mode: " * show($(esc(mode))))
+            error("Invalid value for mode: " * repr($(esc(mode))))
         end
     end
 end

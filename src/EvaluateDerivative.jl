@@ -6,7 +6,7 @@ import ..UtilsModule: fill_similar, ResultOk2
 import ..ValueInterfaceModule: is_valid_array
 import ..NodeUtilsModule: count_constant_nodes, index_constant_nodes, NodeIndex
 import ..EvaluateModule:
-    deg0_eval, get_op, get_nops, OPERATOR_LIMIT_BEFORE_SLOWDOWN, EvalOptions
+    deg0_eval, get_op, get_nops, OPERATOR_LIMIT_BEFORE_SLOWDOWN, EvalContext
 import ..ExtensionInterfaceModule: _zygote_gradient
 
 """
@@ -49,7 +49,11 @@ function eval_diff_tree_array(
 
     # TODO: `turbo` slows performance. Need to fix.
     result = _eval_diff_tree_array(tree, cX, operators, direction)
-    return (result.x, result.dx, result.ok)
+    return (
+        result.x,
+        result.dx,
+        result.ok && is_valid_array(result.x) && is_valid_array(result.dx),
+    )
 end
 function eval_diff_tree_array(
     tree::AbstractExpressionNode{T1},
@@ -87,7 +91,7 @@ end
 function diff_deg0_eval(
     tree::AbstractExpressionNode{T}, cX::AbstractMatrix{T}, direction::Integer
 ) where {T<:Number}
-    const_part = deg0_eval(tree, cX, EvalOptions()).x
+    const_part = deg0_eval(tree, cX, EvalContext()).x
     derivative_part = if ((!tree.constant) && tree.feature == direction)
         fill_similar(one(T), cX, axes(cX, 2))
     else
@@ -371,9 +375,9 @@ function grad_deg0_eval(
     cX::AbstractMatrix{T},
     ::Val{mode},
 )::ResultOk2 where {T<:Number,mode}
-    const_part = deg0_eval(tree, cX, EvalOptions()).x
+    const_part = deg0_eval(tree, cX, EvalContext()).x
 
-    zero_mat = if isa(cX, Array)
+    zero_mat = if isa(cX, Array) || iszero(n_gradients)
         fill_similar(zero(T), cX, n_gradients, axes(cX, 2))
     else
         hcat([fill_similar(zero(T), cX, axes(cX, 2)) for _ in 1:n_gradients]...)'

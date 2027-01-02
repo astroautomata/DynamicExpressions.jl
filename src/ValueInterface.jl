@@ -5,8 +5,21 @@ using Interfaces: Interfaces, @interface, @implements, Arguments
 is_valid(x::T) where {T} = true  # COV_EXCL_LINE
 is_valid(x::T) where {T<:Number} = isfinite(x) && !isnan(x)
 
+"""
+    invalid_value(::Type{T})
+
+Return an invalid value of type `T`. Optional in [`ValueInterface`](@ref).
+"""
+function invalid_value end
+invalid_value(::Type{T}) where {T<:AbstractFloat} = T(NaN)
+invalid_value(::Type{Complex{T}}) where {T<:AbstractFloat} = Complex{T}(T(NaN), zero(T))
+
 is_valid_array(x::AbstractArray{T}) where {T} = all(is_valid, x)
-is_valid_array(x::AbstractArray{T}) where {T<:Number} = is_valid(sum(x))
+function is_valid_array(
+    x::AbstractArray{T}
+) where {T<:Union{AbstractFloat,Complex{<:AbstractFloat}}}
+    return is_valid(sum(x)) || all(is_valid, x)
+end
 
 get_number_type(t::Type) = error("Base number type of type $(t) is not defined")
 get_number_type(::Type{T}) where {T<:Number} = T  # COV_EXCL_LINE
@@ -60,10 +73,22 @@ Note that this will return 1 for scalars.
 """
 @inline count_scalar_constants(::T) where {T<:Number} = 1  # COV_EXCL_LINE
 
+"""
+    copy_value(value)
+
+Copy `value` so that the copy shares no mutable state with it.
+Used when copying constant nodes. Defaults to `deepcopy` for non-isbits types.
+"""
+@inline copy_value(x::T) where {T} = isbitstype(T) ? x : deepcopy(x)
+
 ################################################################################
 # Interface.jl integration #####################################################
 ################################################################################
 
+function _check_invalid_value(x::T) where {T}
+    value = invalid_value(T)
+    return value isa T && !is_valid(value)
+end
 function _check_is_valid(x)
     return is_valid(x) isa Bool
 end
@@ -126,6 +151,9 @@ function _check_count_scalar_constants(x)
     return count_scalar_constants(x) isa Int &&
            (!(x isa Number) || count_scalar_constants(x) == 1)
 end
+function _check_copy_value(x)
+    return copy_value(x) isa typeof(x)
+end
 
 #! format: off
 vi_components = (
@@ -136,8 +164,11 @@ vi_components = (
         pack_scalar_constants! = "packs scalar constants into an array" => _check_pack_scalar_constants!,
         unpack_scalar_constants = "unpacks scalar constants from an array" => _check_unpack_scalar_constants,
         count_scalar_constants = "counts how many scalar constants the value has" => _check_count_scalar_constants,
+        copy_value = "copies the value without sharing mutable state" => _check_copy_value,
     ),
-    optional = (;)
+    optional = (
+        invalid_value = "constructs an invalid value of the same type" => _check_invalid_value,
+    )
 )
 vi_description = (
     "Defines the interface for types operated on by `DynamicExpressions`. " *
@@ -148,5 +179,7 @@ vi_description = (
 
 @interface(ValueInterface, Any, vi_components, vi_description)
 @implements(ValueInterface, Number, [Arguments()])
+@implements(ValueInterface{(:invalid_value,)}, AbstractFloat, [Arguments()])
+@implements(ValueInterface{(:invalid_value,)}, Complex{<:AbstractFloat}, [Arguments()])
 
 end
